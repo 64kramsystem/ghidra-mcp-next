@@ -7,6 +7,10 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** `debugger_launch_offers` lists only `title` and `config_name` per offer, dropping `icon`, `description`, `supports_image`, `requires_image` and `parameters`. Pass `config_name` (matched by name or title, as `debugger_launch` does) to get one offer with `title`, `config_name`, `requires_image`, `supports_image` and `parameters`.
+
 ## 0.113.2
 
 ### Fixed

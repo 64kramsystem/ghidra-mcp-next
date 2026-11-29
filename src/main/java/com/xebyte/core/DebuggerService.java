@@ -1886,10 +1886,12 @@ public class DebuggerService {
     // ========================================================================
 
     @McpTool(path = "/debugger/launch_offers",
-            description = "List available debugger launch/attach options for the current program")
+            description = "List debugger launch/attach options; specify config_name or title to get parameters and image support")
     public Response listLaunchOffers(
             @Param(value = "program", defaultValue = "",
-                    description = "Program to get offers for") String programName) {
+                    description = "Program to get offers for") String programName,
+            @Param(value = "config_name", defaultValue = "",
+                    description = "Offer configuration name or title (exact or substring, case-insensitive)") String configName) {
         // Listing offers is the first step of starting a session, so start the Debugger tool if
         // it is not up yet -- same contract as debugger_launch and debugger_attach. Without this,
         // the natural first call fails and there is no way to bootstrap the tool over MCP.
@@ -1914,23 +1916,37 @@ public class DebuggerService {
                 return Response.err("No program available. Open a program first.");
             }
 
-            var offers = launcherSvc.getOffers(program);
-            List<Map<String, Object>> result = new ArrayList<>();
-            for (var offer : offers) {
-                Map<String, Object> info = new LinkedHashMap<>();
-                info.put("title", offer.getTitle());
-                info.put("description", offer.getDescription());
-                info.put("icon", offer.getIcon() != null
-                        ? offer.getIcon().toString() : null);
-                info.put("config_name", offer.getConfigName());
-                info.put("supports_image", offer.supportsImage());
-                info.put("requires_image", offer.requiresImage());
-                info.put("parameters", describeLaunchParameters(offer));
-                result.add(info);
-            }
-            return Response.ok(result);
+            return launchOfferResponse(launcherSvc.getOffers(program), configName);
         } catch (Exception e) {
             return Response.err("Failed to list launch offers: " + e.getMessage());
         }
     }
+    Response launchOfferResponse(Collection<TraceRmiLaunchOffer> offers, String configName) {
+        boolean detailed = configName != null && !configName.isBlank();
+        Collection<TraceRmiLaunchOffer> selected = offers;
+        if (detailed) {
+            TraceRmiLaunchOffer offer = selectLaunchOffer(offers, configName);
+            if (offer == null) {
+                String available = offers.stream().map(TraceRmiLaunchOffer::getConfigName)
+                        .collect(Collectors.joining(", "));
+                return Response.err("No debugger launch offer matches '" + configName +
+                        "'. Available config_name values: " + available);
+            }
+            selected = List.of(offer);
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (var offer : selected) {
+            Map<String, Object> info = new LinkedHashMap<>();
+            info.put("title", offer.getTitle());
+            info.put("config_name", offer.getConfigName());
+            if (detailed) {
+                info.put("requires_image", offer.requiresImage());
+                info.put("supports_image", offer.supportsImage());
+                info.put("parameters", describeLaunchParameters(offer));
+            }
+            result.add(info);
+        }
+        return Response.ok(result);
+    }
+
 }
