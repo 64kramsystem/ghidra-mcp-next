@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -27,17 +28,27 @@ final class DebuggerAttachSemantics {
     static TraceRmiLaunchOffer selectOffer(Collection<TraceRmiLaunchOffer> offers,
                                            String requested) {
         if (requested == null || requested.isBlank()) {
-            throw new IllegalArgumentException("An exact debugger launch offer is required");
+            throw new IllegalArgumentException("A debugger launch offer is required");
         }
-        String selectedName = requested.trim();
+        String name = requested.trim();
         List<TraceRmiLaunchOffer> matches = offers.stream()
-                .filter(offer -> selectedName.equalsIgnoreCase(offer.getTitle()) ||
-                        selectedName.equalsIgnoreCase(offer.getConfigName()))
+                .filter(offer -> name.equalsIgnoreCase(offer.getTitle()) ||
+                        name.equalsIgnoreCase(offer.getConfigName()))
                 .toList();
-        if (matches.size() != 1) {
-            throw new IllegalArgumentException("Debugger offer '" + selectedName +
-                    "' matched " + matches.size() + ". Available offers: " +
-                    describeOffers(offers));
+        if (matches.isEmpty()) {
+            String needle = name.toLowerCase(Locale.ROOT);
+            matches = offers.stream()
+                    .filter(offer -> offer.getTitle().toLowerCase(Locale.ROOT).contains(needle) ||
+                            offer.getConfigName().toLowerCase(Locale.ROOT).contains(needle))
+                    .toList();
+        }
+        if (matches.isEmpty()) {
+            throw new IllegalArgumentException("No debugger offer matches '" + name +
+                    "'. Available offers: " + describeOffers(offers));
+        }
+        if (matches.size() > 1) {
+            throw new IllegalArgumentException("Debugger offer '" + name + "' matched " +
+                    matches.size() + ". Matching offers: " + describeOffers(matches));
         }
         return matches.get(0);
     }
@@ -108,7 +119,7 @@ final class DebuggerAttachSemantics {
 
     private static String describeOffers(Collection<TraceRmiLaunchOffer> offers) {
         return offers.stream()
-                .map(offer -> offer.getTitle() + " [" + offer.getConfigName() + "]")
+                .map(offer -> offer.getTitle() + " (" + offer.getConfigName() + ")")
                 .sorted()
                 .reduce((left, right) -> left + ", " + right)
                 .orElse("none");

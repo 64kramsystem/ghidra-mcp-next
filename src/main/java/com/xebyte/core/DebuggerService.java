@@ -424,36 +424,10 @@ public class DebuggerService {
     // Session management
     // ========================================================================
 
-    /**
-     * Picks the offer to launch. An explicitly named offer is matched against <em>every</em> offer
-     * and never silently substituted; only auto-selection falls back to heuristics.
-     *
-     * @return the chosen offer, or null when an explicit name matched nothing -- callers must
-     *         report that rather than launching something else.
-     */
     static TraceRmiLaunchOffer selectLaunchOffer(Collection<TraceRmiLaunchOffer> offers,
                                                  String preferredOffer) {
-        // An explicit choice is honored against the full set. Connector-style offers such as the
-        // VICE C64 debugger report supportsImage()==false, so filtering first made them
-        // unreachable by name -- and the fallback below then launched an unrelated backend.
         if (preferredOffer != null && !preferredOffer.isBlank()) {
-            String trimmedOffer = preferredOffer.trim();
-            String needle = trimmedOffer.toLowerCase(Locale.ROOT);
-            for (TraceRmiLaunchOffer offer : offers) {
-                if (offer.getTitle().equalsIgnoreCase(trimmedOffer) ||
-                        offer.getConfigName().equalsIgnoreCase(trimmedOffer)) {
-                    return offer;
-                }
-            }
-            for (TraceRmiLaunchOffer offer : offers) {
-                if (offer.getTitle().toLowerCase(Locale.ROOT).contains(needle) ||
-                        offer.getConfigName().toLowerCase(Locale.ROOT).contains(needle)) {
-                    return offer;
-                }
-            }
-            // Named but not found: launching an arbitrary other backend would be worse than
-            // failing, so give up and let the caller report the unmatched name.
-            return null;
+            return DebuggerAttachSemantics.selectOffer(offers, preferredOffer);
         }
 
         List<TraceRmiLaunchOffer> candidates = offers.stream()
@@ -585,15 +559,15 @@ public class DebuggerService {
                         "open the executable in CodeBrowser first.");
             }
 
-            TraceRmiLaunchOffer offer = selectLaunchOffer(offers, preferredOffer);
+            TraceRmiLaunchOffer offer;
+            try {
+                offer = selectLaunchOffer(offers, preferredOffer);
+            } catch (IllegalArgumentException e) {
+                return Response.err(e.getMessage());
+            }
             if (offer == null) {
                 String available = offers.stream().map(TraceRmiLaunchOffer::getTitle)
                         .collect(Collectors.joining(", "));
-                if (preferredOffer != null && !preferredOffer.isBlank()) {
-                    return Response.err("No debugger launch offer matches '" + preferredOffer +
-                            "'. Match is by exact title or config_name, then substring. " +
-                            "Available offers: " + available);
-                }
                 return Response.err("No debugger launch offer could be selected. " +
                         "Available offers: " + available);
             }
@@ -691,7 +665,7 @@ public class DebuggerService {
             description = "Attach a selected TraceRMI backend to a native process by PID")
     public Response attach(
             @Param(value = "offer", source = ParamSource.BODY,
-                    description = "Exact launcher title or configuration name") String requestedOffer,
+                    description = "Offer configuration name or title (exact or unique substring, case-insensitive)") String requestedOffer,
             @Param(value = "pid", source = ParamSource.BODY,
                     description = "Positive operating-system process ID") int pid,
             @Param(value = "program", source = ParamSource.BODY,
@@ -737,8 +711,12 @@ public class DebuggerService {
             }
 
             Collection<TraceRmiLaunchOffer> offers = launcherSvc.getOffers(program);
-            TraceRmiLaunchOffer offer =
-                    DebuggerAttachSemantics.selectOffer(offers, requestedOffer);
+            TraceRmiLaunchOffer offer;
+            try {
+                offer = DebuggerAttachSemantics.selectOffer(offers, requestedOffer);
+            } catch (IllegalArgumentException e) {
+                return Response.err(e.getMessage());
+            }
             DebuggerAttachSemantics.requireAttachOnlyOffer(offer);
             LaunchParameter<?> imageParameter = offer.imageParameter();
 
@@ -1892,7 +1870,7 @@ public class DebuggerService {
             @Param(value = "program", defaultValue = "",
                     description = "Program to get offers for") String programName,
             @Param(value = "config_name", defaultValue = "",
-                    description = "Offer configuration name or title (exact or substring, case-insensitive)") String configName) {
+                    description = "Offer configuration name or title (exact or unique substring, case-insensitive)") String configName) {
         // Listing offers is the first step of starting a session, so start the Debugger tool if
         // it is not up yet -- same contract as debugger_launch and debugger_attach. Without this,
         // the natural first call fails and there is no way to bootstrap the tool over MCP.
@@ -1926,12 +1904,11 @@ public class DebuggerService {
         boolean detailed = configName != null && !configName.isBlank();
         Collection<TraceRmiLaunchOffer> selected = offers;
         if (detailed) {
-            TraceRmiLaunchOffer offer = selectLaunchOffer(offers, configName);
-            if (offer == null) {
-                String available = offers.stream().map(TraceRmiLaunchOffer::getConfigName)
-                        .collect(Collectors.joining(", "));
-                return Response.err("No debugger launch offer matches '" + configName +
-                        "'. Available config_name values: " + available);
+            TraceRmiLaunchOffer offer;
+            try {
+                offer = selectLaunchOffer(offers, configName);
+            } catch (IllegalArgumentException e) {
+                return Response.err(e.getMessage());
             }
             selected = List.of(offer);
         }

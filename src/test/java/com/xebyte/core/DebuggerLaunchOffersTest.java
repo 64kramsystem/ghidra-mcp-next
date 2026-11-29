@@ -31,7 +31,9 @@ public class DebuggerLaunchOffersTest {
         assertEquals(detailed, service.launchOfferResponse(offers, "SECOND").toJson());
         assertEquals(detailed, service.launchOfferResponse(offers, "eco").toJson());
         assertEquals(detailed, service.launchOfferResponse(offers, " Second ").toJson());
+        assertTrue(service.launchOfferResponse(offers, "s") instanceof Response.Err);
+        assertTrue(service.launchOfferResponse(offers, "s").toJson().contains("Second (second)"));
         assertTrue(service.launchOfferResponse(offers, "missing") instanceof Response.Err);
-        assertTrue(service.launchOfferResponse(offers, "missing").toJson().contains("first, second"));
+        assertTrue(service.launchOfferResponse(offers, "missing").toJson().contains("First (first)"));
     }
 }

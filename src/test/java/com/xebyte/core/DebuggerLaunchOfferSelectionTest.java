@@ -2,6 +2,8 @@ package com.xebyte.core;
 
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 
@@ -21,8 +23,6 @@ import ghidra.debug.api.tracermi.TraceRmiLaunchOffer;
  * the no-match fallback returned {@code candidates.get(0)}, silently launching an unrelated
  * backend. Asking for the VICE connector actually started gdb-over-ssh.
  *
- * <p>{@code DebuggerAttachSemantics.selectOffer} already refuses to guess on the attach path;
- * these tests hold the launch path to the same contract.
  */
 public class DebuggerLaunchOfferSelectionTest {
 
@@ -56,12 +56,27 @@ public class DebuggerLaunchOfferSelectionTest {
     }
 
     @Test
+    public void ambiguousSubstringAndExactMatchesAreRejected() {
+        TraceRmiLaunchOffer vice = offer("VICE C64 Debugger", "vice", false);
+        TraceRmiLaunchOffer launch = offer("VICE C64 Debugger (launch VICE)", "launch-vice", false);
+        assertSame(vice, DebuggerService.selectLaunchOffer(List.of(launch, vice), "VICE C64 Debugger"));
+        var error = assertThrows(IllegalArgumentException.class, () ->
+                DebuggerService.selectLaunchOffer(List.of(vice, launch), "c64"));
+        assertTrue(error.getMessage().contains("VICE C64 Debugger (vice)"));
+        assertTrue(error.getMessage().contains("VICE C64 Debugger (launch VICE) (launch-vice)"));
+        TraceRmiLaunchOffer duplicate = offer("vice", "other", false);
+        assertThrows(IllegalArgumentException.class, () ->
+                DebuggerService.selectLaunchOffer(List.of(vice, duplicate), "vice"));
+    }
+
+    @Test
     public void unmatchedExplicitOfferSelectsNothingRatherThanSomethingElse() {
         TraceRmiLaunchOffer gdb = offer("gdb", "UNIX_SHELL:local-gdb.sh", true);
         TraceRmiLaunchOffer ssh = offer("gdb + gdbserver via ssh", "UNIX_SHELL:ssh-gdbserver.sh", true);
 
-        assertNull("a typo must not silently launch an arbitrary backend",
+        var error = assertThrows(IllegalArgumentException.class, () ->
                 DebuggerService.selectLaunchOffer(List.of(gdb, ssh), "no-such-offer"));
+        assertTrue(error.getMessage().contains("gdb (UNIX_SHELL:local-gdb.sh)"));
     }
 
     @Test
@@ -70,7 +85,8 @@ public class DebuggerLaunchOfferSelectionTest {
         // first one. An explicit, unmatched name must still refuse.
         TraceRmiLaunchOffer gdb = offer("gdb", "UNIX_SHELL:local-gdb.sh", true);
 
-        assertNull(DebuggerService.selectLaunchOffer(List.of(gdb), "VICE C64 Debugger"));
+        assertThrows(IllegalArgumentException.class, () ->
+                DebuggerService.selectLaunchOffer(List.of(gdb), "VICE C64 Debugger"));
     }
 
     @Test
@@ -92,7 +108,8 @@ public class DebuggerLaunchOfferSelectionTest {
     @Test
     public void noOffersSelectsNothing() {
         assertNull(DebuggerService.selectLaunchOffer(List.of(), ""));
-        assertNull(DebuggerService.selectLaunchOffer(List.of(), "gdb"));
+        assertThrows(IllegalArgumentException.class, () ->
+                DebuggerService.selectLaunchOffer(List.of(), "gdb"));
     }
 
     private TraceRmiLaunchOffer offer(String title, String configName, boolean supportsImage) {

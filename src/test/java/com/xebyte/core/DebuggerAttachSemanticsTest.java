@@ -20,7 +20,7 @@ import ghidra.trace.model.target.schema.TraceObjectSchema.SchemaName;
 import junit.framework.TestCase;
 
 public class DebuggerAttachSemanticsTest extends TestCase {
-    public void testSelectOfferRequiresExactTitleOrConfigName() {
+    public void testSelectOfferMatchesTitleConfigNameOrUniqueSubstring() {
         TraceRmiLaunchOffer gdb = offer("Local GDB", "local-gdb", false);
         TraceRmiLaunchOffer lldb = offer("Local LLDB", "local-lldb", false);
 
@@ -28,9 +28,7 @@ public class DebuggerAttachSemanticsTest extends TestCase {
                 DebuggerAttachSemantics.selectOffer(List.of(gdb, lldb), "LOCAL GDB"));
         assertSame(gdb,
                 DebuggerAttachSemantics.selectOffer(List.of(gdb, lldb), "local-gdb"));
-        assertInvalid(() ->
-                DebuggerAttachSemantics.selectOffer(List.of(gdb, lldb), "gdb"),
-                "Available offers");
+        assertSame(gdb, DebuggerAttachSemantics.selectOffer(List.of(gdb, lldb), "gdb"));
     }
 
     public void testSelectOfferRejectsMissingAndAmbiguousMatches() {
