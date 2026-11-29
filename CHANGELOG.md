@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+## 0.115.0
+
 ### Changed
 
 - Named debugger offers require a unique exact or substring match across launch, offer details, and attach; `debugger_attach` now accepts a unique substring.
