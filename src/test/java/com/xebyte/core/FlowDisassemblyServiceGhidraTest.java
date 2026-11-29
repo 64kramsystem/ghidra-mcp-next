@@ -533,9 +533,10 @@ public class FlowDisassemblyServiceGhidraTest {
             }
             JsonObject previewJson =
                 JsonParser.parseString(preview.toJson()).getAsJsonObject();
-            assertTrue(preview.toJson(), preview.toJson().contains("\"text\":\"RTS\""));
-            assertTrue(preview.toJson(), preview.toJson().contains("\"text\":\"RTI\""));
-            assertTrue(preview.toJson(), preview.toJson().contains("\"text\":\"BRK\""));
+            assertTrue(preview.toJson(), previewJson.getAsJsonArray("instructions").toString().contains("1013 RTS"));
+            assertTrue(preview.toJson(), previewJson.getAsJsonArray("instructions").toString().contains("100d RTI"));
+            assertTrue(preview.toJson(), previewJson.getAsJsonArray("instructions").toString().contains("100e BRK"));
+            assertTrue(preview.toJson(), previewJson.getAsJsonArray("instructions").toString().contains("1010 JMP 0x1100 [existing]"));
             assertTrue(preview.toJson(), preview.toJson().contains("\"decode_failure\""));
             assertTrue(preview.toJson(), preview.toJson().contains("\"COMPUTED_JUMP\""));
 

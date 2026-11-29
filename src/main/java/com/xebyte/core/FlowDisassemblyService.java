@@ -1423,7 +1423,10 @@ public final class FlowDisassemblyService {
             commit == null ? List.of() : ranges(commit.createdInstructions()));
         result.put("existing_instruction_ranges",
             ranges(plan.existingInstructions()));
-        result.put("instructions", instructionMaps(plan.instructions()));
+        result.put("instructions", plan.instructions().stream()
+            .map(instruction -> instruction.address() + " " + instruction.text()
+                + (instruction.existing() ? " [existing]" : ""))
+            .toList());
         result.put("direct_call_targets", addresses(plan.directCallTargets()));
         result.put("direct_branch_targets", addresses(plan.directBranchTargets()));
         result.put("unresolved_flows", unresolvedMaps(plan.unresolvedFlows()));
@@ -1478,29 +1481,6 @@ public final class FlowDisassemblyService {
 
     private static Map<String, Object> range(Address start, Address end) {
         return JsonHelper.mapOf("start", start.toString(), "end", end.toString());
-    }
-
-    private static List<Map<String, Object>> instructionMaps(
-            List<InstructionRecord> instructions) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (InstructionRecord instruction : instructions) {
-            Map<String, Object> map = new LinkedHashMap<>();
-            map.put("address", instruction.address().toString());
-            map.put("length", instruction.length());
-            map.put("text", instruction.text());
-            map.put("status", instruction.existing() ? "existing" : "planned");
-            map.put("fall_through",
-                instruction.fallThrough() == null
-                    ? null
-                    : instruction.fallThrough().toString());
-            map.put("flows", addresses(instruction.flows()));
-            map.put("flow_type",
-                instruction.flowType() == null
-                    ? null
-                    : instruction.flowType().toString());
-            result.add(map);
-        }
-        return result;
     }
 
     private static List<Map<String, Object>> unresolvedMaps(

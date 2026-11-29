@@ -10,6 +10,7 @@ Complete version history for the GhidraMCP-next project.
 ### Changed
 
 - **Breaking:** `debugger_launch_offers` lists only `title` and `config_name` per offer, dropping `icon`, `description`, `supports_image`, `requires_image` and `parameters`. Pass `config_name` (matched by name or title, as `debugger_launch` does) to get one offer with `title`, `config_name`, `requires_image`, `supports_image` and `parameters`.
+- **Breaking:** `disassemble_flow` returns `instructions` as compact `"<address> <text>"` strings, suffixed ` [existing]` for instructions already in the listing; the per-instruction objects (`length`, `status`, `fall_through`, `flows`, `flow_type`) are removed.
 
 ## 0.113.2
 
