@@ -7,6 +7,10 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+### Fixed
+
+- `debugger_launch` and `debugger_launch_offers` ignore surrounding whitespace in offer names when matching exactly.
+
 ## 0.114.0
 
 ### Changed

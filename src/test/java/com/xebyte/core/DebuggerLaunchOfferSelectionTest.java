@@ -40,6 +40,14 @@ public class DebuggerLaunchOfferSelectionTest {
     }
 
     @Test
+    public void exactMatchIgnoresSurroundingWhitespaceBeforeSubstringMatch() {
+        TraceRmiLaunchOffer remote = offer("gdb-remote", "gdb-remote", true);
+        TraceRmiLaunchOffer gdb = offer("gdb", "gdb", true);
+
+        assertSame(gdb, DebuggerService.selectLaunchOffer(List.of(remote, gdb), " gdb "));
+    }
+
+    @Test
     public void explicitOfferMatchesBySubstringToo() {
         TraceRmiLaunchOffer gdb = offer("gdb", "UNIX_SHELL:local-gdb.sh", true);
         TraceRmiLaunchOffer vice = offer("VICE C64 Debugger", "UNIX_SHELL:vice-c64.sh", false);

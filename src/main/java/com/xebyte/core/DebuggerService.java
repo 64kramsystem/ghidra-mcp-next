@@ -437,10 +437,11 @@ public class DebuggerService {
         // VICE C64 debugger report supportsImage()==false, so filtering first made them
         // unreachable by name -- and the fallback below then launched an unrelated backend.
         if (preferredOffer != null && !preferredOffer.isBlank()) {
-            String needle = preferredOffer.trim().toLowerCase(Locale.ROOT);
+            String trimmedOffer = preferredOffer.trim();
+            String needle = trimmedOffer.toLowerCase(Locale.ROOT);
             for (TraceRmiLaunchOffer offer : offers) {
-                if (offer.getTitle().equalsIgnoreCase(preferredOffer) ||
-                        offer.getConfigName().equalsIgnoreCase(preferredOffer)) {
+                if (offer.getTitle().equalsIgnoreCase(trimmedOffer) ||
+                        offer.getConfigName().equalsIgnoreCase(trimmedOffer)) {
                     return offer;
                 }
             }
