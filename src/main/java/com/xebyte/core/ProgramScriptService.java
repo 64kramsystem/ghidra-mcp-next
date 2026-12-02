@@ -3,6 +3,7 @@ package com.xebyte.core;
 import ghidra.app.services.ProgramManager;
 import ghidra.framework.plugintool.PluginTool;
 import ghidra.program.model.address.Address;
+import ghidra.program.model.address.AddressFormatException;
 import ghidra.program.model.address.AddressSpace;
 import ghidra.program.model.address.OverlayAddressSpace;
 import ghidra.program.model.listing.*;
@@ -12,6 +13,7 @@ import ghidra.app.util.importer.MessageLog;
 import ghidra.app.util.importer.ProgramLoader;
 import ghidra.app.util.opinion.BinaryLoader;
 import ghidra.app.util.opinion.LoadResults;
+import ghidra.app.util.opinion.Loader;
 import ghidra.util.Msg;
 import ghidra.util.task.ConsoleTaskMonitor;
 
@@ -770,7 +772,7 @@ public class ProgramScriptService {
                                         String projectFolder,
                                         ghidra.program.model.lang.Language language,
                                         ghidra.program.model.lang.CompilerSpec compilerSpec,
-                                        MessageLog log) throws Exception {
+                                        MessageLog log, String baseAddress) throws Exception {
         ProgramLoader.Builder loader = ProgramLoader.builder()
             .source(file)
             .project(project)
@@ -781,12 +783,20 @@ public class ProgramScriptService {
             loader.loaders(BinaryLoader.class)
                 .language(language)
                 .compiler(compilerSpec);
+            if (baseAddress != null && !baseAddress.isEmpty()) {
+                loader.addLoaderArg(Loader.COMMAND_LINE_ARG_PREFIX + "-baseAddr", baseAddress);
+            }
         }
 
         try (LoadResults<Program> results = loader.load()) {
             results.save(ghidra.util.task.TaskMonitor.DUMMY);
             return results.getPrimaryDomainObject(this);
         }
+    }
+
+    public Response importFile(String filePath, String projectFolder, String languageId,
+            String compilerSpecId, boolean autoAnalyze) {
+        return importFile(filePath, projectFolder, languageId, compilerSpecId, autoAnalyze, "");
     }
 
     @McpTool(path = "/import_file", method = "POST",
@@ -797,7 +807,9 @@ public class ProgramScriptService {
             @Param(value = "project_folder", source = ParamSource.BODY, defaultValue = "/", description = "Destination folder in the Ghidra project") String projectFolder,
             @Param(value = "language", source = ParamSource.BODY, defaultValue = "", description = "Language ID for raw binaries (e.g. 'ARM:LE:32:Cortex', 'x86:LE:64:default'). If omitted, auto-detect.") String languageId,
             @Param(value = "compiler_spec", source = ParamSource.BODY, defaultValue = "", description = "Compiler spec ID (e.g. 'default', 'gcc', 'windows'). If omitted, uses language default.") String compilerSpecId,
-            @Param(value = "auto_analyze", source = ParamSource.BODY, defaultValue = "true", description = "Start auto-analysis after import") boolean autoAnalyze) {
+            @Param(value = "auto_analyze", source = ParamSource.BODY, defaultValue = "true", description = "Start auto-analysis after import") boolean autoAnalyze,
+            @Param(value = "base_address", source = ParamSource.BODY, defaultValue = "",
+                    description = "Load address for raw-binary imports (requires language), e.g. '0000:0100' for a DOS .COM in x86:LE:16:Real Mode. Default: address 0.") String baseAddress) {
 
         if (filePath == null || filePath.trim().isEmpty()) {
             return Response.err("file_path is required");
@@ -829,6 +841,10 @@ public class ProgramScriptService {
         }
 
         boolean hasLanguage = languageId != null && !languageId.isEmpty();
+        boolean hasBaseAddress = baseAddress != null && !baseAddress.isEmpty();
+        if (hasBaseAddress && !hasLanguage) {
+            return Response.err("base_address requires language (raw-binary import)");
+        }
         Program program = null;
 
         try {
@@ -843,6 +859,18 @@ public class ProgramScriptService {
                 language = langService.getLanguage(
                     new ghidra.program.model.lang.LanguageID(languageId));
 
+                if (hasBaseAddress) {
+                    String error = "Invalid base_address '" + baseAddress + "' for " + languageId;
+                    try {
+                        if (language.getAddressFactory().getDefaultAddressSpace().getAddress(baseAddress) == null) {
+                            return Response.err(error);
+                        }
+                    } catch (AddressFormatException e) {
+                        String message = e.getMessage();
+                        return Response.err(message == null || message.isEmpty() ? error : error + ": " + message);
+                    }
+                }
+
                 if (compilerSpecId != null && !compilerSpecId.isEmpty()) {
                     compilerSpec = language.getCompilerSpecByID(
                         new ghidra.program.model.lang.CompilerSpecID(compilerSpecId));
@@ -852,7 +880,7 @@ public class ProgramScriptService {
             }
 
             program = loadImportedProgram(
-                file, project, projectFolder, language, compilerSpec, log);
+                file, project, projectFolder, language, compilerSpec, log, baseAddress);
 
             // Suppress the "Analysis Options" dialog — we handle analysis programmatically
             ghidra.program.util.GhidraProgramUtilities.markProgramNotToAskToAnalyze(program);
@@ -1278,8 +1306,11 @@ public class ProgramScriptService {
                         "new_base", newBase.toString()));
             });
         } catch (Exception error) {
-            return Response.err("Failed to set image base: "
-                + error.getMessage());
+            String message = error.getMessage();
+            String hint = message != null && message.contains("segment offset")
+                ? " For a DOS .COM, import with import_file base_address \"0000:0100\", or move the block with move_memory_block new_start \"0000:0100\"."
+                : "";
+            return Response.err("Failed to set image base: " + message + hint);
         }
     }
 }

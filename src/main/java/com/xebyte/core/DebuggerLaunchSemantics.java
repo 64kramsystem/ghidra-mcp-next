@@ -25,6 +25,9 @@ final class DebuggerLaunchSemantics {
                 throw new IllegalArgumentException(
                         "launcher_args keys must be non-empty strings");
             }
+            if (!availableParameters.contains(name) && availableParameters.contains("env:" + name)) {
+                name = "env:" + name;
+            }
             if (!availableParameters.contains(name)) {
                 throw new IllegalArgumentException(
                         "Unknown launcher parameter '" + name + "'. Available parameters: "

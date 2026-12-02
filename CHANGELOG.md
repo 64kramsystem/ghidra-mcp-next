@@ -7,6 +7,9 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- debugger_launch no longer requires executable_path for offers that do not require an image (e.g. "gdb remote"), accepts launcher_args names without their "env:" prefix, and the no-debugger message names the GDB-stub recipe.
+- import_file accepts base_address for raw-binary imports; set_image_base's segmented-offset error names the import_file and move_memory_block alternatives.
+
 ## 0.115.0
 
 ### Changed

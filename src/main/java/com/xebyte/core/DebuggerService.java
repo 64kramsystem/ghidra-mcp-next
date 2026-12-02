@@ -100,7 +100,10 @@ public class DebuggerService {
     static final String MSG_NO_DEBUGGER =
             "No Debugger tool is running, and this read-only endpoint does not start one. " +
             "Open the Debugger tool in the project window, or call debugger_launch, " +
-            "debugger_attach or debugger_launch_offers, which start it automatically.";
+            "debugger_attach or debugger_launch_offers, which start it automatically." +
+            " To attach to a running GDB stub (for example DOSBox-X), call debugger_launch with" +
+            " offer \"gdb remote\" and launcher_args {\"env:OPT_HOST\": host, \"env:OPT_PORT\": port," +
+            " \"env:OPT_ARCH\": architecture}; executable_path is optional for that offer.";
 
     static final String MSG_DEBUGGER_START_FAILED =
             "Could not start a Debugger tool. Check that a tool template named 'Debugger' exists " +
@@ -526,7 +529,7 @@ public class DebuggerService {
                     schemaFragment = "{\"type\":\"object\"}",
                     description = "Optional JSON object keyed by exact parameter names returned "
                             + "by debugger_launch_offers. Values must be strings, numbers, or "
-                            + "booleans and override the launcher's saved/default values.") Object launcherArgs,
+                            + "booleans and override the launcher's saved/default values. Names may omit the env: prefix.") Object launcherArgs,
             @Param(value = "python_executable", source = ParamSource.BODY, defaultValue = "",
                     description = "Optional Python executable for Python-backed debugger launchers") String pythonExecutable) {
         PluginTool tool;
@@ -582,7 +585,7 @@ public class DebuggerService {
                         "executable_path was given. Omit it. Available parameters: " +
                         offer.getParameters().keySet());
             }
-            if (imageParam != null && !haveExecutable) {
+            if (imageParam != null && !haveExecutable && offer.requiresImage()) {
                 return Response.err("Selected launcher '" + offer.getTitle() +
                         "' launches an executable, so executable_path is required.");
             }
@@ -601,8 +604,14 @@ public class DebuggerService {
                                 RelPrompt relPrompt) {
                             Map<String, ValStr<?>> configured = new LinkedHashMap<>(launchArgs);
                             if (imageParam != null) {
-                                configured.put(imageParam.name(),
-                                        decodeLaunchValue(imageParam, executablePath));
+                                if (haveExecutable) {
+                                    configured.put(imageParam.name(),
+                                            decodeLaunchValue(imageParam, executablePath));
+                                } else if (imageParam.defaultValue() != null) {
+                                    configured.put(imageParam.name(), imageParam.defaultValue());
+                                } else {
+                                    configured.remove(imageParam.name());
+                                }
                             }
                             if (args != null && !args.isBlank()) {
                                 setLaunchArgument(configured, launchOffer.getParameters(), "args", args);
