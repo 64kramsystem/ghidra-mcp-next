@@ -7,6 +7,9 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- `debugger_launch` releases failed launches and cancels timed-out launches. Errors include the failure type when available and the launcher terminal's last lines.
+- `debugger_launch` with `gdb remote` (target type `remote`, not `extended-remote`) requires a target thread before reporting `launched`. An empty trace produces an error with the launcher terminal's last lines.
+
 ## 0.116.0
 
 - debugger_launch no longer requires executable_path for offers that do not require an image (e.g. "gdb remote"), accepts launcher_args names without their "env:" prefix, and the no-debugger message names the GDB-stub recipe.

@@ -1,6 +1,7 @@
 package com.xebyte.core;
 
 import docking.ActionContext;
+import ghidra.app.plugin.core.debug.gui.tracermi.launcher.AbstractTraceRmiLaunchOffer.NoStaticMappingException;
 import ghidra.app.plugin.core.terminal.TerminalProvider;
 import ghidra.app.services.DebuggerLogicalBreakpointService;
 import ghidra.app.services.DebuggerStaticMappingService;
@@ -14,6 +15,7 @@ import ghidra.debug.api.target.ActionName;
 import ghidra.debug.api.target.Target;
 import ghidra.debug.api.tracermi.LaunchParameter;
 import ghidra.debug.api.tracermi.RemoteMethod;
+import ghidra.debug.api.tracermi.TerminalSession;
 import ghidra.debug.api.tracermi.TraceRmiLaunchOffer;
 import ghidra.debug.api.tracermi.TraceRmiConnection;
 import ghidra.debug.api.tracermi.TraceRmiLaunchOffer.LaunchConfigurator;
@@ -51,6 +53,7 @@ import ghidra.trace.model.thread.TraceThread;
 import ghidra.trace.model.target.path.KeyPath;
 import ghidra.util.Msg;
 import ghidra.util.Swing;
+import ghidra.util.task.CancelledListener;
 import ghidra.util.task.ConsoleTaskMonitor;
 import ghidra.util.task.TaskMonitor;
 
@@ -80,6 +83,13 @@ public class DebuggerService {
 
     private static final long ACTION_TIMEOUT_MS = 15_000;
     private static final int MAX_MEMORY_READ = 4096;
+    static final String GDB_REMOTE_CONFIG = "UNIX_SHELL:remote-gdb.sh";
+    private static final String LAUNCH_HINT =
+            " Check Ghidra's launcher terminal and the debugger backend setup.";
+    private static final String GDB_REMOTE_LAUNCH_HINT =
+            " For a GDB stub, check OPT_HOST and OPT_PORT, set OPT_ARCH to the target architecture" +
+            " (for 16-bit real-mode x86: i8086), and make sure no other debugger is connected;" +
+            " many stubs serve one client at a time.";
 
     /**
      * Tool templates that startDebuggerTool may launch, in order of preference. Only a tool built
@@ -102,8 +112,9 @@ public class DebuggerService {
             "Open the Debugger tool in the project window, or call debugger_launch, " +
             "debugger_attach or debugger_launch_offers, which start it automatically." +
             " To attach to a running GDB stub (for example DOSBox-X), call debugger_launch with" +
-            " offer \"gdb remote\" and launcher_args {\"env:OPT_HOST\": host, \"env:OPT_PORT\": port," +
-            " \"env:OPT_ARCH\": architecture}; executable_path is optional for that offer.";
+            " offer \"gdb remote\" and launcher_args {\"OPT_HOST\": host, \"OPT_PORT\": port," +
+            " \"OPT_ARCH\": architecture}, e.g. \"i8086\" for 16-bit real-mode x86;" +
+            " executable_path is optional for that offer.";
 
     static final String MSG_DEBUGGER_START_FAILED =
             "Could not start a Debugger tool. Check that a tool template named 'Debugger' exists " +
@@ -508,6 +519,91 @@ public class DebuggerService {
         }
     }
 
+    /** Retains the otherwise unreferenced acceptor::cancel listener held weakly by Ghidra. */
+    private static final class LaunchMonitor extends ConsoleTaskMonitor {
+        private final List<CancelledListener> retained = new ArrayList<>();
+
+        LaunchMonitor() {
+            setCancelEnabled(true);
+        }
+
+        @Override
+        public synchronized void addCancelledListener(CancelledListener listener) {
+            retained.add(listener);
+            super.addCancelledListener(listener);
+        }
+
+        @Override
+        public synchronized void removeCancelledListener(CancelledListener listener) {
+            retained.remove(listener);
+            super.removeCancelledListener(listener);
+        }
+    }
+
+    private static Set<Long> terminalIds(PluginTool tool) {
+        return Swing.runNow(() -> tool.getWindowManager()
+                .getComponentProviders(TerminalProvider.class).stream()
+                .map(TerminalProvider::getInstanceID)
+                .collect(Collectors.toSet()));
+    }
+
+    private static String launchTerminalTail(PluginTool tool, Set<Long> terminalsBefore) {
+        return Swing.runNow(() -> {
+            List<String> lines = tool.getWindowManager()
+                    .getComponentProviders(TerminalProvider.class).stream()
+                    .filter(terminal -> !terminalsBefore.contains(terminal.getInstanceID()))
+                    .flatMap(terminal -> readTerminalText(terminal, Integer.MAX_VALUE).text().lines())
+                    .filter(line -> !line.isBlank())
+                    .toList();
+            return String.join("\n", lines.subList(Math.max(0, lines.size() - 15), lines.size()));
+        });
+    }
+
+    private void releaseLaunch(LaunchResult result) {
+        if (result.connection() != null) {
+            try {
+                result.connection().close();
+            } catch (Exception e) {
+                Msg.warn(this, "Failed to close debugger launch connection", e);
+            }
+        }
+        if (result.acceptor() != null) {
+            try {
+                result.acceptor().cancel();
+            } catch (Exception e) {
+                Msg.warn(this, "Failed to cancel debugger launch acceptor", e);
+            }
+        }
+        for (TerminalSession session : result.sessions().values()) {
+            try {
+                session.terminate();
+            } catch (Exception e) {
+                Msg.warn(this, "Failed to terminate debugger launch session", e);
+            }
+        }
+    }
+
+    private static String describeFailure(Throwable failure) {
+        String type = failure.getClass().getSimpleName();
+        String message = failure.getMessage();
+        return message == null || message.isBlank() ? type : type + ": " + message;
+    }
+
+    private static String launchTailSection(String tail) {
+        return tail.isEmpty() ? "" : "\nLauncher terminal (last lines):\n" + tail;
+    }
+
+    private static boolean awaitThread(Trace trace, long deadlineNanos) throws InterruptedException {
+        while (trace.getThreadManager().getAllThreads().isEmpty()) {
+            long remainingNanos = deadlineNanos - System.nanoTime();
+            if (remainingNanos <= 0) {
+                return false;
+            }
+            TimeUnit.NANOSECONDS.sleep(Math.min(remainingNanos, TimeUnit.MILLISECONDS.toNanos(100)));
+        }
+        return true;
+    }
+
     @McpTool(path = "/debugger/launch", method = "POST",
             description = "Launch an executable through Ghidra's Trace RMI debugger launcher")
     public Response launch(
@@ -593,8 +689,15 @@ public class DebuggerService {
                     DebuggerLaunchSemantics.decodeLauncherArguments(
                             launcherArgs, offer.getParameters().keySet());
 
+            boolean gdbRemote = GDB_REMOTE_CONFIG.equals(offer.getConfigName());
+            String launchHint = gdbRemote ? GDB_REMOTE_LAUNCH_HINT : LAUNCH_HINT;
             int waitSeconds = Math.max(1, timeoutSeconds);
-            ConsoleTaskMonitor monitor = new ConsoleTaskMonitor();
+            LaunchMonitor monitor = new LaunchMonitor();
+            long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(waitSeconds);
+            Set<Long> terminalsBefore = terminalIds(tool);
+            // Effective gdb remote target type, saved values included: extended-remote may
+            // legitimately connect to a gdbserver --multi that has no process yet.
+            AtomicReference<String> gdbTargetType = new AtomicReference<>("");
             CompletableFuture<LaunchResult> future = CompletableFuture.supplyAsync(() ->
                     offer.launchProgram(monitor, new LaunchConfigurator() {
                         @Override
@@ -632,6 +735,7 @@ public class DebuggerService {
                                 setLaunchArgument(configured, launchOffer.getParameters(),
                                         entry.getKey(), entry.getValue());
                             }
+                            gdbTargetType.set(ValStr.normStr(configured.get("env:OPT_TARGET_TYPE")));
                             return configured;
                         }
                     }));
@@ -640,20 +744,57 @@ public class DebuggerService {
             try {
                 result = future.get(waitSeconds, TimeUnit.SECONDS);
             } catch (TimeoutException e) {
+                String tail = launchTerminalTail(tool, terminalsBefore);
                 monitor.cancel();
-                return Response.err("Debugger launch timed out after " + waitSeconds +
-                        "s waiting for a Trace RMI connection. Check the launcher terminal, " +
-                        "Python debugger dependencies, and dbgeng/WinDbg installation.");
+                future.thenAccept(this::releaseLaunch);
+                return Response.err("Debugger launch using '" + offer.getTitle() + "' timed out after " +
+                        waitSeconds + "s and was cancelled. Its launcher session is terminated when the " +
+                        "launch thread returns, but a backend still connecting to its target (for example " +
+                        "GDB queued on a busy stub) can keep running for up to about a minute." +
+                        launchHint + launchTailSection(tail));
             }
 
-            if (result.exception() != null) {
+            if (result.exception() instanceof NoStaticMappingException) {
                 return Response.err("Debugger launch failed using '" + offer.getTitle() + "': " +
                         result.exception().getMessage() +
                         ". Check Ghidra's launcher terminal and debugger backend setup.");
             }
+            if (result.exception() != null) {
+                String tail = launchTerminalTail(tool, terminalsBefore);
+                releaseLaunch(result);
+                return Response.err("Debugger launch failed using '" + offer.getTitle() + "': " +
+                        describeFailure(result.exception()) + ". The launch was terminated." +
+                        launchHint + launchTailSection(tail));
+            }
             if (result.trace() == null) {
-                return Response.err("Debugger launch did not produce an active trace using '" +
-                        offer.getTitle() + "'. Check Ghidra's launcher terminal for backend errors.");
+                String tail = launchTerminalTail(tool, terminalsBefore);
+                releaseLaunch(result);
+                return Response.err("Debugger launch using '" + offer.getTitle() +
+                        "' produced no trace. The launch was terminated." +
+                        launchHint + launchTailSection(tail));
+            }
+            if (gdbRemote && !"extended-remote".equals(gdbTargetType.get())) {
+                // At most 5 s within the launch budget, but at least 1 s, so a launch that
+                // finished just before its deadline is not failed before its thread appears.
+                long threadWaitNanos = Math.max(TimeUnit.SECONDS.toNanos(1), Math.min(
+                        TimeUnit.SECONDS.toNanos(5), deadlineNanos - System.nanoTime()));
+                long threadDeadlineNanos = System.nanoTime() + threadWaitNanos;
+                boolean hasThread;
+                try {
+                    hasThread = awaitThread(result.trace(), threadDeadlineNanos);
+                } catch (InterruptedException e) {
+                    releaseLaunch(result);
+                    Thread.currentThread().interrupt();
+                    return Response.err("Debugger launch using '" + offer.getTitle() +
+                            "' was interrupted while waiting for a GDB target thread." + launchHint);
+                }
+                if (!hasThread) {
+                    String tail = launchTerminalTail(tool, terminalsBefore);
+                    releaseLaunch(result);
+                    return Response.err("Debugger launch using 'gdb remote' created a trace but GDB has no " +
+                            "target thread, so 'target remote' most likely failed. The launch was terminated." +
+                            launchHint + launchTailSection(tail));
+                }
             }
 
             Map<String, Object> response = new LinkedHashMap<>();
@@ -918,6 +1059,22 @@ public class DebuggerService {
         return Response.ok(status);
     }
 
+    private record TerminalText(String text, int availableLines, int returnedLines) {}
+
+    private static TerminalText readTerminalText(TerminalProvider terminal, int maxLines) {
+        int columns = terminal.getColumns();
+        int lastLine = terminal.getRows() - 1;
+        while (lastLine >= 0 &&
+                terminal.getRangeText(0, lastLine, columns, lastLine).isEmpty()) {
+            lastLine--;
+        }
+        int availableLines = terminal.getScrollBackRows() + lastLine + 1;
+        int returnedLines = Math.min(maxLines, availableLines);
+        String text = returnedLines == 0 ? "" : terminal.getRangeText(
+                0, lastLine - returnedLines + 1, columns, lastLine);
+        return new TerminalText(text, availableLines, returnedLines);
+    }
+
     @McpTool(path = "/debugger/terminal_output",
             description = "Read retained debugger terminal tails, including terminated sessions. " +
                     "Check after debugger operations and shutdown for asynchronous errors. " +
@@ -937,25 +1094,16 @@ public class DebuggerService {
             List<Map<String, Object>> terminals = new ArrayList<>();
             for (TerminalProvider terminal : tool.getWindowManager()
                     .getComponentProviders(TerminalProvider.class)) {
-                int columns = terminal.getColumns();
-                int lastLine = terminal.getRows() - 1;
-                while (lastLine >= 0 &&
-                        terminal.getRangeText(0, lastLine, columns, lastLine).isEmpty()) {
-                    lastLine--;
-                }
-                int availableLines = terminal.getScrollBackRows() + lastLine + 1;
-                int returnedLines = Math.min(maxLines, availableLines);
-                String text = returnedLines == 0 ? "" : terminal.getRangeText(
-                        0, lastLine - returnedLines + 1, columns, lastLine);
+                TerminalText text = readTerminalText(terminal, maxLines);
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("terminal_id", terminal.getInstanceID());
                 result.put("title", terminal.getTitle());
                 result.put("subtitle", terminal.getSubTitle());
                 result.put("terminated", terminal.isTerminated());
-                result.put("text", text);
-                result.put("available_lines", availableLines);
-                result.put("returned_lines", returnedLines);
-                result.put("truncated", returnedLines < availableLines);
+                result.put("text", text.text());
+                result.put("available_lines", text.availableLines());
+                result.put("returned_lines", text.returnedLines());
+                result.put("truncated", text.returnedLines() < text.availableLines());
                 terminals.add(result);
             }
             return Response.ok(Map.of("terminals", terminals));
