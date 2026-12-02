@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+## 0.117.0
+
 - `debugger_launch` releases failed launches and cancels timed-out launches. Errors include the failure type when available and the launcher terminal's last lines.
 - `debugger_launch` with `gdb remote` (target type `remote`, not `extended-remote`) requires a target thread before reporting `launched`. An empty trace produces an error with the launcher terminal's last lines.
 
