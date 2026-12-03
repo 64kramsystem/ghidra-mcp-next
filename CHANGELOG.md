@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+## 0.120.0
+
 - Add `set_comments` to atomically replace or clear multiple listing comments in one program.
 
 ## 0.119.0
