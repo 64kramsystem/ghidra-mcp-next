@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- `debugger_attach` cancels timed-out backends and releases failed or late results. Errors include the failure type when available and the launcher terminal's last lines.
+
 ## 0.117.0
 
 - `debugger_launch` releases failed launches and cancels timed-out launches. Errors include the failure type when available and the launcher terminal's last lines.

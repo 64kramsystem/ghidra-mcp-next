@@ -511,14 +511,6 @@ public class DebuggerService {
         return remaining;
     }
 
-    private void closeLaunchResult(LaunchResult result) {
-        try {
-            result.close();
-        } catch (Exception e) {
-            Msg.warn(this, "Failed to close incomplete debugger launch: " + e.getMessage());
-        }
-    }
-
     /** Retains the otherwise unreferenced acceptor::cancel listener held weakly by Ghidra. */
     private static final class LaunchMonitor extends ConsoleTaskMonitor {
         private final List<CancelledListener> retained = new ArrayList<>();
@@ -849,7 +841,8 @@ public class DebuggerService {
 
         LaunchResult result = null;
         CompletableFuture<LaunchResult> launchFuture = null;
-        ConsoleTaskMonitor monitor = new ConsoleTaskMonitor();
+        LaunchMonitor monitor = new LaunchMonitor();
+        Set<Long> terminalsBefore = null;
         boolean attached = false;
         long startedNanos = System.nanoTime();
         long timeoutNanos = TimeUnit.SECONDS.toNanos(timeoutSeconds);
@@ -870,6 +863,7 @@ public class DebuggerService {
             DebuggerAttachSemantics.requireAttachOnlyOffer(offer);
             LaunchParameter<?> imageParameter = offer.imageParameter();
 
+            terminalsBefore = terminalIds(tool);
             launchFuture = CompletableFuture.supplyAsync(() ->
                     offer.launchProgram(monitor, new LaunchConfigurator() {
                         @Override
@@ -892,19 +886,20 @@ public class DebuggerService {
                         remainingAttachNanos(startedNanos, timeoutNanos),
                         TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
-                monitor.cancel();
-                launchFuture.thenAccept(this::closeLaunchResult);
                 return Response.err("Debugger attach timed out while starting '" +
-                        offer.getTitle() + "'");
+                        offer.getTitle() + "'" +
+                        launchTailSection(launchTerminalTail(tool, terminalsBefore)));
             }
 
             if (result.exception() != null) {
                 return Response.err("Debugger backend failed using '" + offer.getTitle() +
-                        "': " + result.exception().getMessage());
+                        "': " + describeFailure(result.exception()) +
+                        launchTailSection(launchTerminalTail(tool, terminalsBefore)));
             }
             if (result.connection() == null || result.trace() == null) {
                 return Response.err("Debugger backend '" + offer.getTitle() +
-                        "' did not create a Trace RMI connection and trace");
+                        "' did not create a Trace RMI connection and trace" +
+                        launchTailSection(launchTerminalTail(tool, terminalsBefore)));
             }
 
             RemoteMethod method = DebuggerAttachSemantics.selectAttachMethod(
@@ -914,7 +909,8 @@ public class DebuggerService {
             var rootSchema = objectManager.getRootSchema();
             if (rootSchema == null) {
                 return Response.err("Debugger backend '" + offer.getTitle() +
-                        "' created a trace without an object schema");
+                        "' created a trace without an object schema" +
+                        launchTailSection(launchTerminalTail(tool, terminalsBefore)));
             }
             var currentObject = launchCoordinates == null ? null :
                     launchCoordinates.getObject();
@@ -949,19 +945,22 @@ public class DebuggerService {
             attached = true;
             return Response.ok(response);
         } catch (InterruptedException e) {
+            String tail = launchTerminalTail(tool, terminalsBefore);
             Thread.currentThread().interrupt();
-            monitor.cancel();
-            if (result == null && launchFuture != null) {
-                launchFuture.thenAccept(this::closeLaunchResult);
-            }
-            return Response.err("Debugger attach was interrupted");
+            return Response.err("Debugger attach was interrupted" + launchTailSection(tail));
         } catch (TimeoutException e) {
-            return Response.err("Debugger attach timed out after " + timeoutSeconds + "s");
+            return Response.err("Debugger attach timed out after " + timeoutSeconds + "s" +
+                    launchTailSection(launchTerminalTail(tool, terminalsBefore)));
         } catch (Exception e) {
-            return Response.err("Debugger attach failed: " + e.getMessage());
+            String tail = terminalsBefore == null ? "" : launchTerminalTail(tool, terminalsBefore);
+            return Response.err("Debugger attach failed: " + describeFailure(e) +
+                    launchTailSection(tail));
         } finally {
             if (!attached && result != null) {
-                closeLaunchResult(result);
+                releaseLaunch(result);
+            } else if (!attached && launchFuture != null) {
+                monitor.cancel();
+                launchFuture.thenAccept(this::releaseLaunch);
             }
         }
     }
