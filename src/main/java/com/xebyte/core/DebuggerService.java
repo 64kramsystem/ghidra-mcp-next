@@ -1,5 +1,6 @@
 package com.xebyte.core;
 
+import com.xebyte.core.DebuggerLauncherProcesses.Leader;
 import docking.ActionContext;
 import ghidra.app.plugin.core.debug.gui.tracermi.launcher.AbstractTraceRmiLaunchOffer.NoStaticMappingException;
 import ghidra.app.plugin.core.terminal.TerminalProvider;
@@ -16,8 +17,10 @@ import ghidra.debug.api.target.Target;
 import ghidra.debug.api.tracermi.LaunchParameter;
 import ghidra.debug.api.tracermi.RemoteMethod;
 import ghidra.debug.api.tracermi.TerminalSession;
+import ghidra.debug.api.tracermi.TraceRmiAcceptor;
 import ghidra.debug.api.tracermi.TraceRmiLaunchOffer;
 import ghidra.debug.api.tracermi.TraceRmiConnection;
+import ghidra.debug.api.tracermi.TraceRmiServiceListener;
 import ghidra.debug.api.tracermi.TraceRmiLaunchOffer.LaunchConfigurator;
 import ghidra.debug.api.tracermi.TraceRmiLaunchOffer.LaunchResult;
 import ghidra.debug.api.tracermi.TraceRmiLaunchOffer.RelPrompt;
@@ -61,6 +64,7 @@ import javax.swing.SwingUtilities;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.util.*;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
@@ -514,9 +518,131 @@ public class DebuggerService {
     /** Retains the otherwise unreferenced acceptor::cancel listener held weakly by Ghidra. */
     private static final class LaunchMonitor extends ConsoleTaskMonitor {
         private final List<CancelledListener> retained = new ArrayList<>();
+        private final Map<Long, Leader> spawned = new LinkedHashMap<>();
+        private final Set<Leader> cleanupStarted = new HashSet<>();
+        private DebuggerLaunchLog log;
+        private TraceRmiAcceptor acceptor;
+        private boolean aborted;
 
         LaunchMonitor() {
             setCancelEnabled(true);
+        }
+
+        LaunchResult launchProgram(PluginTool tool, TraceRmiLaunchOffer offer,
+                LaunchConfigurator configurator) {
+            Runnable stopObserving = DebuggerLauncherProcesses.observe(this::leaderStarted);
+            Runnable stopListening = listen(tool);
+            try {
+                if (isCancelled()) throw new CancellationException();
+                return offer.launchProgram(this, configurator);
+            } finally {
+                try {
+                    stopListening.run();
+                } finally {
+                    stopObserving.run();
+                }
+            }
+        }
+
+        private Runnable listen(PluginTool tool) {
+            try {
+                TraceRmiService service = tool.getService(TraceRmiService.class);
+                if (service != null) {
+                    Thread launcher = Thread.currentThread();
+                    TraceRmiServiceListener listener = new TraceRmiServiceListener() {
+                        @Override
+                        public void waitingAccept(TraceRmiAcceptor waiting) {
+                            if (Thread.currentThread() == launcher) accepting(waiting);
+                        }
+                    };
+                    service.addTraceServiceListener(listener);
+                    return () -> {
+                        try {
+                            service.removeTraceServiceListener(listener);
+                        } catch (RuntimeException error) {
+                            DebuggerLauncherProcesses.warn("Could not remove the debugger acceptor listener", error);
+                        }
+                    };
+                }
+            } catch (RuntimeException error) {
+                DebuggerLauncherProcesses.warn("Could not observe the debugger acceptor", error);
+            }
+            return () -> {};
+        }
+
+        private synchronized void accepting(TraceRmiAcceptor waiting) {
+            acceptor = waiting;
+            if (log != null) log.accepting(waiting);
+            // Ghidra installs its own listener only after spawning the PTY.
+            if (aborted) cancelAcceptor();
+        }
+
+        private void cancelAcceptor() {
+            try {
+                if (acceptor != null && !acceptor.isClosed()) acceptor.cancel();
+            } catch (RuntimeException error) {
+                DebuggerLauncherProcesses.warn("Could not cancel the debugger acceptor", error);
+            }
+        }
+
+        private void leaderStarted(Leader leader) {
+            synchronized (this) {
+                spawned.put(leader.pid(), leader);
+                if (!aborted) return;
+            }
+            // A timeout can precede PTY creation, even when Ghidra later returns no sessions.
+            terminate(List.of(leader), true);
+        }
+
+        synchronized List<Leader> leaders(LaunchResult result) {
+            try {
+                if (result == null || result.sessions().isEmpty()) return List.copyOf(spawned.values());
+                List<Leader> leaders = new ArrayList<>();
+                for (long pid : DebuggerLauncherProcesses.sessionLeaders(result.sessions())) {
+                    Leader observed = spawned.get(pid);
+                    if (observed != null) leaders.add(observed);
+                    else DebuggerLauncherProcesses.localLeader(pid).ifPresent(leaders::add);
+                }
+                return leaders;
+            } catch (RuntimeException error) {
+                DebuggerLauncherProcesses.warn("Could not identify the debugger launcher leaders", error);
+                return List.of();
+            }
+        }
+
+        synchronized List<Leader> beginAbort() {
+            if (aborted) return null;
+            List<Leader> leaders = List.copyOf(spawned.values());
+            aborted = true;
+            try {
+                cancel();
+            } catch (RuntimeException error) {
+                DebuggerLauncherProcesses.warn("Could not cancel the debugger launch monitor", error);
+            }
+            cancelAcceptor();
+            return leaders;
+        }
+
+        boolean terminate(List<Leader> leaders, boolean stopLeader) {
+            if (log != null) log.processGroups(leaders);
+            boolean groupsSignalled = !leaders.isEmpty();
+            for (Leader leader : leaders) {
+                synchronized (this) {
+                    if (!cleanupStarted.add(leader)) continue;
+                }
+                var termination = DebuggerLauncherProcesses.terminate(leader, stopLeader);
+                if (log != null) log.kill(leader, termination);
+                groupsSignalled &= termination.groupSignalled();
+            }
+            return groupsSignalled;
+        }
+
+        void configured(Map<String, ValStr<?>> args) {
+            if (log != null) log.configured(args);
+        }
+
+        void outcome(String status, Throwable error, LaunchResult result) {
+            if (log != null) log.outcome(status, error, leaders(result));
         }
 
         @Override
@@ -572,6 +698,35 @@ public class DebuggerService {
             } catch (Exception e) {
                 Msg.warn(this, "Failed to terminate debugger launch session", e);
             }
+        }
+    }
+
+    private void releaseFailedLaunch(LaunchMonitor monitor, LaunchResult result) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            List<Leader> leaders = monitor.leaders(result);
+            try {
+                releaseLaunch(result);
+            } catch (RuntimeException error) {
+                DebuggerLauncherProcesses.warn("Could not release the debugger launch result", error);
+            } finally {
+                monitor.terminate(leaders, false);
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    private boolean cancelFailedLaunch(LaunchMonitor monitor, CompletableFuture<LaunchResult> future) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            List<Leader> leaders = monitor.beginAbort();
+            if (leaders == null) return false;
+            boolean groupsSignalled = monitor.terminate(leaders, true);
+            future.thenAccept(result -> releaseFailedLaunch(monitor, result));
+            return groupsSignalled;
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 
@@ -639,6 +794,10 @@ public class DebuggerService {
                     "enable Window > Debugger, and make sure the debugger launcher plugins are loaded.");
         }
 
+        LaunchMonitor monitor = new LaunchMonitor();
+        CompletableFuture<LaunchResult> launchFuture = null;
+        LaunchResult result = null;
+        boolean keepSession = false;
         try {
             ghidra.program.model.listing.Program program =
                     programProvider.resolveProgram(programName);
@@ -684,19 +843,20 @@ public class DebuggerService {
             boolean gdbRemote = GDB_REMOTE_CONFIG.equals(offer.getConfigName());
             String launchHint = gdbRemote ? GDB_REMOTE_LAUNCH_HINT : LAUNCH_HINT;
             int waitSeconds = Math.max(1, timeoutSeconds);
-            LaunchMonitor monitor = new LaunchMonitor();
+            monitor.log = DebuggerLaunchLog.open("debugger_launch", offer, launcherOverrides);
             long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(waitSeconds);
             Set<Long> terminalsBefore = terminalIds(tool);
             // Effective gdb remote target type, saved values included: extended-remote may
             // legitimately connect to a gdbserver --multi that has no process yet.
             AtomicReference<String> gdbTargetType = new AtomicReference<>("");
-            CompletableFuture<LaunchResult> future = CompletableFuture.supplyAsync(() ->
-                    offer.launchProgram(monitor, new LaunchConfigurator() {
+            launchFuture = CompletableFuture.supplyAsync(() ->
+                    monitor.launchProgram(tool, offer, new LaunchConfigurator() {
                         @Override
                         public Map<String, ValStr<?>> configureLauncher(
                                 TraceRmiLaunchOffer launchOffer,
                                 Map<String, ValStr<?>> launchArgs,
                                 RelPrompt relPrompt) {
+                            if (monitor.isCancelled()) return null;
                             Map<String, ValStr<?>> configured = new LinkedHashMap<>(launchArgs);
                             if (imageParam != null) {
                                 if (haveExecutable) {
@@ -728,39 +888,40 @@ public class DebuggerService {
                                         entry.getKey(), entry.getValue());
                             }
                             gdbTargetType.set(ValStr.normStr(configured.get("env:OPT_TARGET_TYPE")));
+                            monitor.configured(configured);
                             return configured;
                         }
                     }));
 
-            LaunchResult result;
             try {
-                result = future.get(waitSeconds, TimeUnit.SECONDS);
+                result = launchFuture.get(waitSeconds, TimeUnit.SECONDS);
             } catch (TimeoutException e) {
+                monitor.outcome("timed_out", e, null);
                 String tail = launchTerminalTail(tool, terminalsBefore);
-                monitor.cancel();
-                future.thenAccept(this::releaseLaunch);
+                boolean groupsSignalled = cancelFailedLaunch(monitor, launchFuture);
                 return Response.err("Debugger launch using '" + offer.getTitle() + "' timed out after " +
-                        waitSeconds + "s and was cancelled. Its launcher session is terminated when the " +
-                        "launch thread returns, but a backend still connecting to its target (for example " +
-                        "GDB queued on a busy stub) can keep running for up to about a minute." +
+                        waitSeconds + "s and was cancelled." +
+                        (groupsSignalled ? " Its launcher process group was terminated." : "") +
                         launchHint + launchTailSection(tail));
             }
 
             if (result.exception() instanceof NoStaticMappingException) {
+                monitor.outcome("failed", result.exception(), result);
+                keepSession = true; // Ghidra leaves this trace open for the user to map.
                 return Response.err("Debugger launch failed using '" + offer.getTitle() + "': " +
                         result.exception().getMessage() +
                         ". Check Ghidra's launcher terminal and debugger backend setup.");
             }
             if (result.exception() != null) {
+                monitor.outcome("failed", result.exception(), result);
                 String tail = launchTerminalTail(tool, terminalsBefore);
-                releaseLaunch(result);
                 return Response.err("Debugger launch failed using '" + offer.getTitle() + "': " +
                         describeFailure(result.exception()) + ". The launch was terminated." +
                         launchHint + launchTailSection(tail));
             }
             if (result.trace() == null) {
+                monitor.outcome("no_trace", null, result);
                 String tail = launchTerminalTail(tool, terminalsBefore);
-                releaseLaunch(result);
                 return Response.err("Debugger launch using '" + offer.getTitle() +
                         "' produced no trace. The launch was terminated." +
                         launchHint + launchTailSection(tail));
@@ -775,14 +936,14 @@ public class DebuggerService {
                 try {
                     hasThread = awaitThread(result.trace(), threadDeadlineNanos);
                 } catch (InterruptedException e) {
-                    releaseLaunch(result);
+                    monitor.outcome("interrupted", e, result);
                     Thread.currentThread().interrupt();
                     return Response.err("Debugger launch using '" + offer.getTitle() +
                             "' was interrupted while waiting for a GDB target thread." + launchHint);
                 }
                 if (!hasThread) {
+                    monitor.outcome("no_target_thread", null, result);
                     String tail = launchTerminalTail(tool, terminalsBefore);
-                    releaseLaunch(result);
                     return Response.err("Debugger launch using 'gdb remote' created a trace but GDB has no " +
                             "target thread, so 'target remote' most likely failed. The launch was terminated." +
                             launchHint + launchTailSection(tail));
@@ -797,9 +958,16 @@ public class DebuggerService {
             response.put("executable_path", executablePath);
             response.put("args", args);
             response.put("program", program != null ? program.getName() : null);
-            return Response.ok(response);
+            Response launched = Response.ok(response);
+            monitor.outcome("launched", null, result);
+            keepSession = true;
+            return launched;
         } catch (Exception e) {
+            monitor.outcome(e instanceof InterruptedException ? "interrupted" : "failed", e, result);
             return Response.err("Debugger launch failed: " + e.getMessage());
+        } finally {
+            if (!keepSession && result != null) releaseFailedLaunch(monitor, result);
+            else if (!keepSession && launchFuture != null) cancelFailedLaunch(monitor, launchFuture);
         }
     }
 
@@ -864,20 +1032,24 @@ public class DebuggerService {
             LaunchParameter<?> imageParameter = offer.imageParameter();
 
             terminalsBefore = terminalIds(tool);
+            monitor.log = DebuggerLaunchLog.open("debugger_attach", offer, Map.of());
             launchFuture = CompletableFuture.supplyAsync(() ->
-                    offer.launchProgram(monitor, new LaunchConfigurator() {
+                    monitor.launchProgram(tool, offer, new LaunchConfigurator() {
                         @Override
                         public Map<String, ValStr<?>> configureLauncher(
                                 TraceRmiLaunchOffer launchOffer,
                                 Map<String, ValStr<?>> launchArgs,
                                 RelPrompt relPrompt) {
+                            if (monitor.isCancelled()) return null;
                             if (imageParameter == null) {
+                                monitor.configured(launchArgs);
                                 return launchArgs;
                             }
                             Map<String, ValStr<?>> configured =
                                     new LinkedHashMap<>(launchArgs);
                             configured.put(imageParameter.name(),
                                     decodeLaunchValue(imageParameter, ""));
+                            monitor.configured(configured);
                             return configured;
                         }
                     }));
@@ -886,17 +1058,20 @@ public class DebuggerService {
                         remainingAttachNanos(startedNanos, timeoutNanos),
                         TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
+                monitor.outcome("timed_out", e, null);
                 return Response.err("Debugger attach timed out while starting '" +
                         offer.getTitle() + "'" +
                         launchTailSection(launchTerminalTail(tool, terminalsBefore)));
             }
 
             if (result.exception() != null) {
+                monitor.outcome("failed", result.exception(), result);
                 return Response.err("Debugger backend failed using '" + offer.getTitle() +
                         "': " + describeFailure(result.exception()) +
                         launchTailSection(launchTerminalTail(tool, terminalsBefore)));
             }
             if (result.connection() == null || result.trace() == null) {
+                monitor.outcome("no_trace", null, result);
                 return Response.err("Debugger backend '" + offer.getTitle() +
                         "' did not create a Trace RMI connection and trace" +
                         launchTailSection(launchTerminalTail(tool, terminalsBefore)));
@@ -908,6 +1083,7 @@ public class DebuggerService {
             var objectManager = result.trace().getObjectManager();
             var rootSchema = objectManager.getRootSchema();
             if (rootSchema == null) {
+                monitor.outcome("no_object_schema", null, result);
                 return Response.err("Debugger backend '" + offer.getTitle() +
                         "' created a trace without an object schema" +
                         launchTailSection(launchTerminalTail(tool, terminalsBefore)));
@@ -943,24 +1119,28 @@ public class DebuggerService {
             response.put("target_description", target == null ? null : target.describe());
             response.put("execution_state", state == null ? "UNKNOWN" : state.name());
             attached = true;
-            return Response.ok(response);
+            Response responseOk = Response.ok(response);
+            monitor.outcome("attached", null, result);
+            return responseOk;
         } catch (InterruptedException e) {
+            monitor.outcome("interrupted", e, result);
             String tail = launchTerminalTail(tool, terminalsBefore);
             Thread.currentThread().interrupt();
             return Response.err("Debugger attach was interrupted" + launchTailSection(tail));
         } catch (TimeoutException e) {
+            monitor.outcome("timed_out", e, result);
             return Response.err("Debugger attach timed out after " + timeoutSeconds + "s" +
                     launchTailSection(launchTerminalTail(tool, terminalsBefore)));
         } catch (Exception e) {
+            monitor.outcome("failed", e, result);
             String tail = terminalsBefore == null ? "" : launchTerminalTail(tool, terminalsBefore);
             return Response.err("Debugger attach failed: " + describeFailure(e) +
                     launchTailSection(tail));
         } finally {
             if (!attached && result != null) {
-                releaseLaunch(result);
+                releaseFailedLaunch(monitor, result);
             } else if (!attached && launchFuture != null) {
-                monitor.cancel();
-                launchFuture.thenAccept(this::releaseLaunch);
+                cancelFailedLaunch(monitor, launchFuture);
             }
         }
     }

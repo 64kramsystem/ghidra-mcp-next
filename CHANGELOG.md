@@ -7,6 +7,9 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- Cleanup of failed or cancelled `debugger_launch` and `debugger_attach` requests terminates the local PTY launcher's process group on Linux and macOS. This releases GDB processes that can otherwise outlive their launcher shell.
+- Set the JVM property `ghidra.mcp.debugger.launchLog` to append JSONL diagnostics for `debugger_launch` and `debugger_attach`, including the launcher process groups, cleanup results, and group status about 10 seconds later.
+
 ## 0.118.0
 
 - `debugger_attach` cancels timed-out backends and releases failed or late results. Errors include the failure type when available and the launcher terminal's last lines.
