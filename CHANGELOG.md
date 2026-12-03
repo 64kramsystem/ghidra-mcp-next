@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- Add `set_comments` to atomically replace or clear multiple listing comments in one program.
+
 ## 0.119.0
 
 - Cleanup of failed or cancelled `debugger_launch` and `debugger_attach` requests terminates the local PTY launcher's process group on Linux and macOS. This releases GDB processes that can otherwise outlive their launcher shell.
