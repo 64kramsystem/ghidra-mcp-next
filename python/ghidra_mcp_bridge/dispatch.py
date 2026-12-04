@@ -51,6 +51,7 @@ def tool_result(text: str) -> CallToolResult:
         return CallToolResult(content=[TextContent(type="text", text=text)])
     if isinstance(payload, dict) and (
         isinstance(payload.get("error"), str) and payload["error"].strip()
+        or payload.get("ok") is False and isinstance(payload.get("error"), dict)
         or payload.get("success") is False
         or payload.get("status") == "rejected"
     ):

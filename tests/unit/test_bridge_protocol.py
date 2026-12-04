@@ -162,6 +162,9 @@ def test_failed_refresh_keeps_previous_tools_callable(monkeypatch, failure):
     [
         ('{"error":"missing function"}', 200, True),
         ('{"success":false,"message":"load failed"}', 200, True),
+        ('{"ok":false,"error":{"code":"target_method_timeout","message":"timed out"},"outcome_unknown":true}', 200, True),
+        ('{"ok":true,"after_error":{"code":"target_status_failed"}}', 200, False),
+        ('{"ok":false,"results":[{"error":"partial"}]}', 200, False),
         ('{"status":"rejected","message":"invalid name"}', 200, True),
         ('{"results":[{"error":"missing instruction"}]}', 200, False),
         ('{"status":"success"}', 200, False),
