@@ -15,6 +15,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.After;
@@ -33,6 +35,7 @@ import ghidra.framework.data.DefaultProjectData;
 import ghidra.framework.model.Project;
 import ghidra.framework.model.ProjectData;
 import ghidra.framework.model.ProjectLocator;
+import ghidra.framework.model.DomainFile;
 import ghidra.framework.model.ToolManager;
 import ghidra.framework.plugintool.PluginTool;
 import ghidra.framework.protocol.ghidra.Handler;
@@ -218,6 +221,53 @@ public class ProgramOpenOwnershipGhidraTest {
 
     private static JsonObject json(Response response) {
         return JsonParser.parseString(response.toJson()).getAsJsonObject();
+    }
+
+    @Test
+    public void archiveRetriesRealTransactionThenWritesNativeGar() throws Exception {
+        DomainFile file = projectData.getFile("/fixture");
+        Program program = (Program) file.getDomainObject(this, false, false, TaskMonitor.DUMMY);
+        ProjectLocator locator = file.getProjectLocator();
+        when(project.getName()).thenReturn(locator.getName());
+        when(project.getProjectLocator()).thenReturn(locator);
+        when(project.getOpenData()).thenReturn(java.util.List.of(file));
+        SecurityConfig security = mock(SecurityConfig.class);
+        when(security.resolveWithinFileRoot(org.mockito.ArgumentMatchers.anyString()))
+            .thenAnswer(i -> Path.of(i.getArgument(0, String.class)));
+        CountDownLatch attempted = new CountDownLatch(1);
+        SwingThreadingStrategy swing = new SwingThreadingStrategy();
+        ThreadingStrategy threading = new ThreadingStrategy() {
+            public <T> T executeRead(java.util.concurrent.Callable<T> action) throws Exception {
+                try {
+                    return swing.executeRead(action);
+                } catch (java.io.IOException e) {
+                    attempted.countDown();
+                    throw e;
+                }
+            }
+            public <T> T executeWrite(Program p, String name,
+                    java.util.concurrent.Callable<T> action) throws Exception {
+                return swing.executeWrite(p, name, action);
+            }
+        };
+        ProjectArchiveService service = new ProjectArchiveService(() -> project, threading,
+            security, ghidra.app.plugin.core.archive.ProjectArchiveBridge::archive);
+        Path destination = locator.getMarkerFile().toPath().getParent().resolve("fixture.gar");
+        AtomicReference<Response> result = new AtomicReference<>();
+        int transaction = program.startTransaction("archive retry test");
+        Thread worker = null;
+        try {
+            program.getOptions("MCP test").setString("changed", "yes");
+            worker = new Thread(() -> result.set(service.exportProjectArchive(destination.toString())));
+            worker.start();
+            assertTrue("save must encounter the active transaction", attempted.await(5, TimeUnit.SECONDS));
+        } finally {
+            program.endTransaction(transaction, true);
+            if (worker != null) worker.join(5000);
+            program.release(this);
+        }
+        assertTrue(result.get().toJson(), result.get() instanceof Response.Ok);
+        assertTrue(Files.isRegularFile(destination));
     }
 
     @Test

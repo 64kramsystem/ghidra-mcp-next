@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- Project archive exports retry briefly when a changed file has an active transaction.
+
 ## 0.121.0
 
 - Structured target-method failures now report MCP errors while retaining the complete error payload.

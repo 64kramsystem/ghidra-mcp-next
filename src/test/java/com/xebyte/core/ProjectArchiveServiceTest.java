@@ -7,11 +7,14 @@ import static org.junit.Assume.assumeNoException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -35,6 +38,7 @@ import ghidra.framework.model.Project;
 import ghidra.framework.model.ProjectLocator;
 import ghidra.util.PropertyFile;
 import ghidra.util.SystemUtilities;
+import ghidra.util.exception.AssertException;
 
 public class ProjectArchiveServiceTest {
 
@@ -122,6 +126,63 @@ public class ProjectArchiveServiceTest {
         assertEquals(destination.toFile().getCanonicalPath(), result.get("path"));
         assertEquals("GAR", result.get("content_type"));
         assertEquals(Files.size(destination), result.get("size_bytes"));
+    }
+
+    @Test
+    public void retriesBothTransactionFailuresBeforeWriting() throws Exception {
+        DomainFile changed = changedFile();
+        doThrow(new IOException("Unable to lock due to active transaction"))
+            .doThrow(new AssertException("Can't save during transaction"))
+            .doNothing().when(changed).save(any());
+        Path destination = temporaryFolder.getRoot().toPath().resolve("fixture.gar");
+
+        Response response = service(ProjectArchiveServiceTest::writeGar)
+            .exportProjectArchive(destination.toString());
+
+        assertTrue(response.toJson(), response instanceof Response.Ok);
+        verify(changed, times(3)).save(any());
+        assertTrue(Files.isRegularFile(destination));
+    }
+
+    @Test
+    public void persistentTransactionFailurePreservesDestination() throws Exception {
+        DomainFile changed = changedFile();
+        doThrow(new IOException("Unable to lock due to active transaction"))
+            .when(changed).save(any());
+        Path destination = temporaryFolder.getRoot().toPath().resolve("fixture.gar");
+        Files.writeString(destination, "old");
+        AtomicBoolean writerCalled = new AtomicBoolean();
+
+        Response response = service((p, f, m) -> writerCalled.set(true))
+            .exportProjectArchive(destination.toString());
+
+        assertErrorContains(response, "Unable to lock due to active transaction");
+        verify(changed, times(10)).save(any());
+        assertFalse(writerCalled.get());
+        assertEquals("old", Files.readString(destination));
+    }
+
+    @Test
+    public void unrelatedSaveFailureIsNotRetried() throws Exception {
+        DomainFile changed = changedFile();
+        doThrow(new IOException("disk failure")).when(changed).save(any());
+        Path destination = temporaryFolder.getRoot().toPath().resolve("fixture.gar");
+
+        Response response = service(ProjectArchiveServiceTest::writeGar)
+            .exportProjectArchive(destination.toString());
+
+        assertErrorContains(response, "disk failure");
+        verify(changed).save(any());
+        assertFalse(Files.exists(destination));
+    }
+
+    private DomainFile changedFile() {
+        DomainFile changed = mock(DomainFile.class);
+        when(changed.getProjectLocator()).thenReturn(locator);
+        when(changed.isChanged()).thenReturn(true);
+        when(changed.canSave()).thenReturn(true);
+        when(project.getOpenData()).thenReturn(List.of(changed));
+        return changed;
     }
 
     @Test

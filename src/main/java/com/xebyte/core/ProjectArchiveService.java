@@ -23,7 +23,10 @@ import ghidra.framework.model.ProjectLocator;
 import ghidra.util.Msg;
 import ghidra.util.PropertyFile;
 import ghidra.util.SystemUtilities;
+import ghidra.util.exception.AssertException;
 import ghidra.util.task.TaskMonitor;
+
+import javax.swing.SwingUtilities;
 
 import java.io.File;
 import java.io.IOException;
@@ -135,6 +138,9 @@ public final class ProjectArchiveService {
             return Response.ok(result);
         }
         catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             Msg.error(this, "GAR export failed for project '" + project.getName() + "'", e);
             String message = e.getMessage() != null ? e.getMessage() : e.toString();
             return Response.err("GAR export failed: " + message);
@@ -252,15 +258,35 @@ public final class ProjectArchiveService {
                 throw new IOException(
                     "changed project file cannot be saved: " + file.getPathname());
             }
-            threading.executeRead(() -> {
-                file.save(TaskMonitor.DUMMY);
-                return null;
-            });
+            saveFileWithRetry(file);
         }
         threading.executeRead(() -> {
             project.save();
             return null;
         });
+    }
+
+    private void saveFileWithRetry(DomainFile file) throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                threading.executeRead(() -> {
+                    file.save(TaskMonitor.DUMMY);
+                    return null;
+                });
+                return;
+            }
+            catch (Exception e) {
+                boolean transactionActive =
+                    (e instanceof IOException &&
+                        "Unable to lock due to active transaction".equals(e.getMessage())) ||
+                    (e instanceof AssertException &&
+                        "Can't save during transaction".equals(e.getMessage()));
+                if (!transactionActive || attempt == 9 || SwingUtilities.isEventDispatchThread()) {
+                    throw e;
+                }
+                Thread.sleep(100);
+            }
+        }
     }
 
     private static void verifyGar(Path archive, String projectName)
