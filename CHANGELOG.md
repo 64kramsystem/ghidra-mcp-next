@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+## 0.121.1
+
 - Project archive exports retry briefly when a changed file has an active transaction.
 
 ## 0.121.0
