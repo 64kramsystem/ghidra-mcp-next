@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+## 0.121.0
+
 - Structured target-method failures now report MCP errors while retaining the complete error payload.
 - Debugger status and target-method state expose the selected trace snapshot's PC as `snapshot_pc`. Their `pc` is null because the live stop cannot currently be matched reliably to that snapshot; `pc_freshness` is `unverified` or `unavailable`. `target_snapshot` is the backend's observed snapshot counter, not proof of a committed stop. `debugger_wait_for_stop` reports `trace_stop_committed: "unverified"`: observing a live stop does not establish that its trace snapshot has been committed and activated.
 
