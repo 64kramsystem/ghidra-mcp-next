@@ -38,7 +38,7 @@ final class DebuggerTargetMethodCore {
 
     record TargetContext(
             Trace trace, TraceRmiConnection owner, String traceName,
-            long snapshot, String executionState, String activeObjectPath,
+            long snapshot, long targetSnapshot, String executionState, String activeObjectPath,
             String programCounter) {
         TargetContext {
             Objects.requireNonNull(trace, "trace");

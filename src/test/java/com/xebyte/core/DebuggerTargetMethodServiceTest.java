@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -14,6 +15,36 @@ import org.junit.Test;
 
 /** Contract tests for the GUI-only generic TraceRMI HTTP surface. */
 public class DebuggerTargetMethodServiceTest {
+    @Test
+    public void snapshotPcIsNotPresentedAsVerifiedLivePc() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("execution_state", "STOPPED");
+        result.put("snapshot", 0L);
+        result.put("target_snapshot", 0L);
+        DebuggerService.addSnapshotPc(result, "ffff:004a");
+        assertTrue(result.containsKey("pc"));
+        assertEquals(null, result.get("pc"));
+        assertEquals("ffff:004a", result.get("snapshot_pc"));
+        assertEquals("unverified", result.get("pc_freshness"));
+
+        // A backend snapshot counter ahead of the selected snapshot cannot certify the PC.
+        result.put("target_snapshot", 1L);
+        DebuggerService.addSnapshotPc(result, "ffff:004a");
+        assertEquals(null, result.get("pc"));
+        assertEquals("ffff:004a", result.get("snapshot_pc"));
+        assertEquals("unverified", result.get("pc_freshness"));
+        result.put("snapshot", 1L);
+        assertTrue(DebuggerService.snapshotResponse(result).toJson().contains("\"pc\":null"));
+        // Equality does not certify the PC either.
+        DebuggerService.addSnapshotPc(result, "ffff:004a");
+        assertEquals(null, result.get("pc"));
+        assertEquals("unverified", result.get("pc_freshness"));
+
+        DebuggerService.addSnapshotPc(result, null);
+        assertEquals(null, result.get("pc"));
+        assertEquals(null, result.get("snapshot_pc"));
+        assertEquals("unavailable", result.get("pc_freshness"));
+    }
     @Test
     public void scannerPublishesOnlyTheTwoGenericMethodEndpoints() {
         AnnotationScanner scanner = new AnnotationScanner(

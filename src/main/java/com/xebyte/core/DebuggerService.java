@@ -300,9 +300,9 @@ public class DebuggerService {
         DebuggerTraceManagerService traceMgr =
                 tool.getService(DebuggerTraceManagerService.class);
         if (traceMgr == null) return null;
-        Trace trace = traceMgr.getCurrentTrace();
-        if (trace == null) return null;
         DebuggerCoordinates coords = traceMgr.getCurrent();
+        Trace trace = coords.getTrace();
+        if (trace == null) return null;
         TracePlatform platform = coords.getPlatform();
         if (platform == null) {
             platform = trace.getPlatformManager().getHostPlatform();
@@ -324,6 +324,10 @@ public class DebuggerService {
                     "no_active_trace",
                     "no active debugger trace is selected");
         }
+        return getTargetMethodContext(ctx);
+    }
+
+    private DebuggerTargetMethodCore.TargetContext getTargetMethodContext(TraceContext ctx) {
         Target target = getTarget(ctx);
         if (target == null || !target.isValid()) {
             throw new DebuggerTargetMethodCore.TargetMethodException(
@@ -346,7 +350,7 @@ public class DebuggerService {
                 DebuggerStateWaiter.state(
                         target, createTraceActionContext(ctx));
         return new DebuggerTargetMethodCore.TargetContext(
-                ctx.trace, owner, ctx.trace.getName(), ctx.snap,
+                ctx.trace, owner, ctx.trace.getName(), ctx.snap, target.getSnap(),
                 state.name(), path == null ? null : path.toString(),
                 currentProgramCounter(ctx));
     }
@@ -380,12 +384,25 @@ public class DebuggerService {
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("trace_name", context.traceName());
         state.put("snapshot", context.snapshot());
+        state.put("target_snapshot", context.targetSnapshot());
         state.put("execution_state", context.executionState());
         state.put("connection_description",
                 context.owner().getDescription());
         state.put("active_object_path", context.activeObjectPath());
-        state.put("pc", context.programCounter());
+        addSnapshotPc(state, context.programCounter());
         return state;
+    }
+
+    static void addSnapshotPc(Map<String, Object> state, String snapshotPc) {
+        // A live stop and the selected trace coordinates are observed independently.
+        // Neither PC equality nor a transaction event proves that they describe the same stop.
+        state.put("pc", null);
+        state.put("snapshot_pc", snapshotPc);
+        state.put("pc_freshness", snapshotPc == null ? "unavailable" : "unverified");
+    }
+
+    static Response snapshotResponse(Map<String, Object> state) {
+        return Response.text(JsonHelper.toJsonWithNulls(state));
     }
 
     private Response targetMethodFailure(
@@ -1146,7 +1163,7 @@ public class DebuggerService {
     }
 
     @McpTool(path = "/debugger/status",
-            description = "Get debugger status: active trace, thread, execution state, module count")
+            description = "Get debugger status: active trace, thread, execution state, module count; snapshot_pc belongs to the selected trace snapshot and may precede the live stop")
     public Response getStatus() {
         PluginTool tool = getDebuggerTool();
         if (tool == null) return noDebugger();
@@ -1158,18 +1175,20 @@ public class DebuggerService {
         Map<String, Object> status = new LinkedHashMap<>();
         status.put("debugger_active", true);
 
-        Trace trace = traceMgr.getCurrentTrace();
-        if (trace == null) {
+        TraceContext ctx = getContext();
+        if (ctx == null) {
             status.put("trace_active", false);
             status.put("open_traces", traceMgr.getOpenTraces().size());
             return Response.ok(status);
         }
 
+        Trace trace = ctx.trace;
+
         status.put("trace_active", true);
         status.put("trace_name", trace.getName());
         status.put("open_traces", traceMgr.getOpenTraces().size());
 
-        DebuggerCoordinates coords = traceMgr.getCurrent();
+        DebuggerCoordinates coords = ctx.coords;
         status.put("snap", coords.getSnap());
 
         TraceThread thread = coords.getThread();
@@ -1208,19 +1227,20 @@ public class DebuggerService {
         try {
             DebuggerTargetMethodCore.Discovery discovery =
                     targetMethodCore.describe(
-                            getTargetMethodContext());
+                            getTargetMethodContext(ctx));
             DebuggerTargetMethodCore.TargetContext targetContext =
                     discovery.context();
             status.put("target_valid", true);
             status.put("target_token", discovery.targetToken());
             status.put("snapshot", targetContext.snapshot());
+            status.put("target_snapshot", targetContext.targetSnapshot());
             status.put("connection_description",
                     targetContext.owner().getDescription());
             status.put("active_object_path",
                     targetContext.activeObjectPath());
             status.put("execution_state",
                     targetContext.executionState());
-            status.put("pc", targetContext.programCounter());
+            addSnapshotPc(status, targetContext.programCounter());
         } catch (DebuggerTargetMethodCore.TargetMethodException e) {
             status.put("target_valid", false);
             status.put("target_error",
@@ -1235,7 +1255,7 @@ public class DebuggerService {
                                     + e.getMessage()));
         }
 
-        return Response.ok(status);
+        return snapshotResponse(status);
     }
 
     private record TerminalText(String text, int availableLines, int returnedLines) {}
@@ -1339,7 +1359,7 @@ public class DebuggerService {
                 methods.add(described);
             }
             response.put("methods", methods);
-            return Response.ok(response);
+            return snapshotResponse(response);
         } catch (DebuggerTargetMethodCore.TargetMethodException e) {
             return targetMethodFailure(e);
         } catch (RuntimeException e) {
@@ -1353,7 +1373,7 @@ public class DebuggerService {
 
     @McpTool(path = "/debugger/invoke_target_method",
             method = "POST",
-            description = "Invoke one exact typed remote method on the active TraceRMI target")
+            description = "Invoke one exact typed remote method on the active TraceRMI target; before and after snapshot_pc values may precede the live stop")
     public Response invokeTargetMethod(
             @Param(value = "target_token",
                     source = ParamSource.BODY,
@@ -1401,7 +1421,7 @@ public class DebuggerService {
                                         + "successful invocation: "
                                         + e.getMessage()));
             }
-            return Response.ok(response);
+            return snapshotResponse(response);
         } catch (DebuggerTargetMethodCore.TargetMethodException e) {
             return targetMethodFailure(e);
         } catch (RuntimeException e) {
@@ -1414,7 +1434,7 @@ public class DebuggerService {
     }
 
     @McpTool(path = "/debugger/wait_for_stop", method = "POST",
-            description = "Wait until the active debugger target stops or a timeout expires")
+            description = "Wait until the active debugger target stops or a timeout expires; a stopped result does not verify that its trace snapshot has been committed and activated")
     public Response waitForStop(
             @Param(value = "timeout_ms", source = ParamSource.BODY,
                     description = "Maximum wait in milliseconds; zero performs a state check") long timeoutMs) {
@@ -1450,6 +1470,7 @@ public class DebuggerService {
                     result.state() == DebuggerStateWaiter.ExecutionState.TERMINATED);
             response.put("timed_out", result.timedOut());
             response.put("timeout_ms", timeoutMs);
+            response.put("trace_stop_committed", "unverified");
             return Response.ok(response);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
