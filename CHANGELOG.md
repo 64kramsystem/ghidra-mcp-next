@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- Declare the existing numeric input bounds for `inspect_memory_content`, `debugger_search_memory_history`, `get_listing_range`, and `export_full_listing` in the MCP schema.
+
 ## 0.121.2
 
 - `debugger_read_memory` now declares its existing 1–4,096 byte limit in the MCP input schema.

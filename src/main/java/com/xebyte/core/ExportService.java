@@ -30,6 +30,8 @@ import ghidra.util.task.TaskMonitor;
  */
 public final class ExportService {
 
+    private static final int MIN_COLUMN_WIDTH = 40;
+    private static final int MAX_COLUMN_WIDTH = 500;
     private static final Gson OUTPUT_GSON = new Gson();
 
     /**
@@ -146,14 +148,17 @@ public final class ExportService {
                 description = "Replace an existing destination after successful export")
                 boolean overwrite,
             @Param(value = "column_width", source = ParamSource.BODY,
-                description = "Required hard line-width limit (40..500); wrapping never drops "
-                    + "content")
+                description = "Required hard line-width limit (" + MIN_COLUMN_WIDTH + ".."
+                    + MAX_COLUMN_WIDTH + "). Wrapping preserves all content.",
+                schemaFragment = "{\"minimum\":" + MIN_COLUMN_WIDTH
+                    + ",\"maximum\":" + MAX_COLUMN_WIDTH + "}")
                 int columnWidth,
             @Param(value = "program", defaultValue = "",
                 description = "Target program name (omit to use the active program)")
                 String programName) {
-        if (columnWidth < 40 || columnWidth > 500) {
-            return Response.err("column_width must be between 40 and 500");
+        if (columnWidth < MIN_COLUMN_WIDTH || columnWidth > MAX_COLUMN_WIDTH) {
+            return Response.err("column_width must be between " + MIN_COLUMN_WIDTH
+                + " and " + MAX_COLUMN_WIDTH);
         }
         return export(new CompleteListingRunner(columnWidth), programName, outputPath,
             normalizeOptional(start), normalizeOptional(end), overwrite);

@@ -1677,7 +1677,10 @@ public class DebuggerService {
             @Param(value = "end") String endText,
             @Param(value = "first_snap", strictInteger = true) long firstSnap,
             @Param(value = "last_snap", strictInteger = true) long lastSnap,
-            @Param(value = "limit", defaultValue = "100", strictInteger = true) int limit) {
+            @Param(value = "limit", defaultValue = "100", strictInteger = true,
+                    description = "Maximum matches to return",
+                    schemaFragment = "{\"minimum\":1,\"maximum\":"
+                        + DebuggerMemoryHistory.MAX_MATCHES + "}") int limit) {
         TraceContext ctx = getContext();
         if (ctx == null) return noTrace();
         try {

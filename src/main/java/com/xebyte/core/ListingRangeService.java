@@ -78,11 +78,17 @@ public final class ListingRangeService {
             @Param(value = "end",
                 description = "Inclusive end address") String endText,
             @Param(value = "max_units", defaultValue = "1000",
-                description = "Maximum listing units (1..10000)") int maxUnits,
+                description = "Maximum listing units (1.." + MAX_UNITS_LIMIT + ")",
+                schemaFragment = "{\"minimum\":1,\"maximum\":" + MAX_UNITS_LIMIT + "}")
+                int maxUnits,
             @Param(value = "max_bytes", defaultValue = "65536",
-                description = "Maximum initialized raw bytes (256..1048576)") int maxBytes,
+                description = "Maximum initialized raw bytes (" + MIN_MAX_BYTES
+                    + ".." + MAX_BYTES_LIMIT + ")",
+                schemaFragment = "{\"minimum\":" + MIN_MAX_BYTES
+                    + ",\"maximum\":" + MAX_BYTES_LIMIT + "}") int maxBytes,
             @Param(value = "max_incoming_refs_per_unit", defaultValue = "1000",
-                description = "Maximum incoming references per unit (1..10000)")
+                description = "Maximum incoming references per unit (1.." + MAX_INCOMING_LIMIT + ")",
+                schemaFragment = "{\"minimum\":1,\"maximum\":" + MAX_INCOMING_LIMIT + "}")
                 int maxIncomingRefsPerUnit,
             @Param(value = "compact", defaultValue = "true",
                 description = "Return bounded summaries with an exact full-page replay request")

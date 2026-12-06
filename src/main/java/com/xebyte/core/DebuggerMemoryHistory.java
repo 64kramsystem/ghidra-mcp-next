@@ -14,6 +14,8 @@ import ghidra.trace.model.memory.TraceMemoryManager;
 import ghidra.util.task.TimeoutTaskMonitor;
 
 final class DebuggerMemoryHistory {
+    static final int MAX_MATCHES = 10_000;
+
     private DebuggerMemoryHistory() {}
 
     static Map<String, Object> search(TraceMemoryManager memory, AddressRange range,
@@ -24,8 +26,8 @@ final class DebuggerMemoryHistory {
         if (span.min() < 0 || span.max() == Long.MAX_VALUE) {
             throw new IllegalArgumentException("use a finite non-negative snapshot interval");
         }
-        if (limit < 1 || limit > 10_000) {
-            throw new IllegalArgumentException("limit must be from 1 to 10000");
+        if (limit < 1 || limit > MAX_MATCHES) {
+            throw new IllegalArgumentException("limit must be from 1 to " + MAX_MATCHES);
         }
         byte[] bytes = HexFormat.of().parseHex(pattern.replaceAll("\\s+", ""));
         if (bytes.length < 1 || bytes.length > 4096) {

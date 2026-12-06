@@ -33,7 +33,9 @@ public final class AnalysisService {
     public Response inspectMemoryContent(
             @Param(value = "address")
                 String addressText,
-            @Param(value = "length", defaultValue = "64")
+            @Param(value = "length", defaultValue = "64",
+                description = "Number of bytes to read",
+                schemaFragment = "{\"minimum\":1,\"maximum\":" + MAX_READ_BYTES + "}")
                 int length,
             @Param(value = "program", defaultValue = "")
                 String programName) {
