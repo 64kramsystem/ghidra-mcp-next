@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- `debugger_read_memory` now declares its existing 1–4,096 byte limit in the MCP input schema.
+
 ## 0.121.1
 
 - Project archive exports retry briefly when a changed file has an active transaction.

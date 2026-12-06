@@ -1,5 +1,7 @@
 package com.xebyte.core;
 
+import static com.xebyte.core.DebuggerMemorySemantics.MAX_MEMORY_READ;
+
 import com.xebyte.core.DebuggerLauncherProcesses.Leader;
 import docking.ActionContext;
 import ghidra.app.plugin.core.debug.gui.tracermi.launcher.AbstractTraceRmiLaunchOffer.NoStaticMappingException;
@@ -86,7 +88,6 @@ import java.util.stream.Collectors;
 public class DebuggerService {
 
     private static final long ACTION_TIMEOUT_MS = 15_000;
-    private static final int MAX_MEMORY_READ = 4096;
     static final String GDB_REMOTE_CONFIG = "UNIX_SHELL:remote-gdb.sh";
     private static final String LAUNCH_HINT =
             " Check Ghidra's launcher terminal and the debugger backend setup.";
@@ -1833,7 +1834,8 @@ public class DebuggerService {
             @Param(value = "address",
                     description = "Start address to read from") String addressStr,
             @Param(value = "size", defaultValue = "64",
-                    description = "Number of bytes to read (max 4096)") int size) {
+                    description = "Number of bytes to read (1 to " + MAX_MEMORY_READ + ")",
+                    schemaFragment = "{\"minimum\":1,\"maximum\":" + MAX_MEMORY_READ + "}") int size) {
         TraceContext ctx = getContext();
         if (ctx == null) return noTrace();
 

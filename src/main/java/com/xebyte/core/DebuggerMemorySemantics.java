@@ -30,6 +30,7 @@ import ghidra.util.task.TaskMonitor;
 import ghidra.util.exception.CancelledException;
 
 final class DebuggerMemorySemantics {
+    static final int MAX_MEMORY_READ = 4096;
     interface ProgramBlockWriter {
         MemoryBlock create(Program program, String name, Address start, long length,
                            boolean read, boolean write, boolean execute,
@@ -58,8 +59,8 @@ final class DebuggerMemorySemantics {
     static byte[] readKnownBytes(TraceMemoryManager memory, long snap, Address address,
             int size, Target target, TaskMonitor monitor)
             throws IOException, AddressOverflowException, CancelledException {
-        if (size < 1 || size > 4096) {
-            throw new IllegalArgumentException("size must be from 1 to 4096");
+        if (size < 1 || size > MAX_MEMORY_READ) {
+            throw new IllegalArgumentException("size must be from 1 to " + MAX_MEMORY_READ);
         }
         AddressRange range = new AddressRangeImpl(address, size);
         if (!hasKnownBytes(memory, snap, range)) {
