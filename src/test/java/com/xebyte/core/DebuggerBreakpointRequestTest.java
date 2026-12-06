@@ -34,6 +34,7 @@ public class DebuggerBreakpointRequestTest {
         ToolManager tools = mock(ToolManager.class);
         DebuggerTraceManagerService manager = mock(DebuggerTraceManagerService.class);
         DebuggerTargetService targets = mock(DebuggerTargetService.class);
+        DebuggerCoordinates coordinates = mock(DebuggerCoordinates.class);
         Trace trace = mock(Trace.class, RETURNS_DEEP_STUBS);
         Target target = mock(Target.class);
         AddressFactory factory = mock(AddressFactory.class);
@@ -43,8 +44,8 @@ public class DebuggerBreakpointRequestTest {
         when(tools.getRunningTools()).thenReturn(new PluginTool[]{tool});
         when(tool.getService(DebuggerTraceManagerService.class)).thenReturn(manager);
         when(tool.getService(DebuggerTargetService.class)).thenReturn(targets);
-        when(manager.getCurrentTrace()).thenReturn(trace);
-        when(manager.getCurrent()).thenReturn(DebuggerCoordinates.NOWHERE);
+        when(coordinates.getTrace()).thenReturn(trace);
+        when(manager.getCurrent()).thenReturn(coordinates);
         when(trace.getBaseAddressFactory()).thenReturn(factory);
         when(factory.getAddress("1000")).thenReturn(start);
         when(targets.getTarget(trace)).thenReturn(target);
