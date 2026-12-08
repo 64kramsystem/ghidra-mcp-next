@@ -351,8 +351,7 @@ public class DebuggerService {
         KeyPath path =
                 ctx.coords == null ? null : ctx.coords.getPath();
         DebuggerStateWaiter.ExecutionState state =
-                DebuggerStateWaiter.state(
-                        target, createTraceActionContext(ctx));
+                executionState(ctx, target);
         return new DebuggerTargetMethodCore.TargetContext(
                 ctx.trace, owner, ctx.trace.getName(), ctx.snap, target.getSnap(),
                 state.name(), path == null ? null : path.toString(),
@@ -390,6 +389,7 @@ public class DebuggerService {
         state.put("snapshot", context.snapshot());
         state.put("target_snapshot", context.targetSnapshot());
         state.put("execution_state", context.executionState());
+        state.put("execution_state_source", "trace_execution_state_at_target_snapshot");
         state.put("connection_description",
                 context.owner().getDescription());
         state.put("active_object_path", context.activeObjectPath());
@@ -429,12 +429,6 @@ public class DebuggerService {
                 ctx.tool.getService(DebuggerTargetService.class);
         if (targetSvc == null) return null;
         return targetSvc.getTarget(ctx.trace);
-    }
-
-    private ActionContext createTraceActionContext(TraceContext ctx) {
-        KeyPath path = ctx.coords == null ? null : ctx.coords.getPath();
-        return new DebuggerSingleObjectPathActionContext(
-                path == null ? KeyPath.of() : path);
     }
 
     private Address parseAddress(Trace trace, String addrStr) {
@@ -511,6 +505,11 @@ public class DebuggerService {
             result.add(info);
         }
         return result;
+    }
+
+    private DebuggerStateWaiter.ExecutionState executionState(TraceContext ctx, Target target) {
+        return DebuggerStateWaiter.state(target, ctx.trace,
+                ctx.coords == null ? null : ctx.coords.getObject());
     }
 
     private Map<String, Target.ActionEntry> collectTargetActions(Target target,
@@ -1208,12 +1207,8 @@ public class DebuggerService {
             if (target != null && target.isValid()) {
                 status.put("target_connected", true);
                 status.put("target_description", target.describe());
-                if (thread != null) {
-                    TraceExecutionState execState =
-                            target.getThreadExecutionState(thread);
-                    status.put("execution_state",
-                            execState != null ? execState.name() : "UNKNOWN");
-                }
+                status.put("execution_state", executionState(ctx, target).name());
+                status.put("execution_state_source", "trace_execution_state_at_target_snapshot");
             } else {
                 status.put("target_connected", false);
             }
@@ -1445,7 +1440,7 @@ public class DebuggerService {
     }
 
     @McpTool(path = "/debugger/wait_for_stop", method = "POST",
-            description = "Wait until the active debugger target stops or a timeout expires; a stopped result does not verify that its trace snapshot has been committed and activated")
+            description = "Wait for an inferred stopped or terminated state, or timeout; the recorded target snapshot may lag live execution and does not verify a committed or activated trace snapshot")
     public Response waitForStop(
             @Param(value = "timeout_ms", source = ParamSource.BODY,
                     description = "Maximum wait in milliseconds; zero performs a state check") long timeoutMs) {
@@ -1457,7 +1452,6 @@ public class DebuggerService {
         Target initialTarget = getTarget(ctx);
         if (initialTarget == null || !initialTarget.isValid()) return noTarget();
 
-        ActionContext actionContext = createTraceActionContext(ctx);
         DebuggerStateWaiter.EventSource events = new DebuggerStateWaiter.EventSource() {
             @Override
             public void addListener(DomainObjectListener listener) {
@@ -1472,7 +1466,12 @@ public class DebuggerService {
         try {
             DebuggerStateWaiter.WaitResult result = DebuggerStateWaiter.waitForStop(
                     events,
-                    () -> DebuggerStateWaiter.state(getTarget(ctx), actionContext),
+                    () -> {
+                        Target current = getTarget(ctx);
+                        if (current != null && current != initialTarget)
+                            throw new IllegalStateException("Target changed while waiting");
+                        return executionState(ctx, current);
+                    },
                     timeoutMs);
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("state", result.state().name());
@@ -1481,7 +1480,9 @@ public class DebuggerService {
                     result.state() == DebuggerStateWaiter.ExecutionState.TERMINATED);
             response.put("timed_out", result.timedOut());
             response.put("timeout_ms", timeoutMs);
-            response.put("trace_stop_committed", "unverified");
+            response.put("state_source", "trace_execution_state_at_target_snapshot");
+            response.put("trace_stop_committed", result.stopped() ? "unverified" : "not_applicable");
+            response.put("state_note", "State is recorded at the target snapshot and may lag the live target; selected trace coordinates and snapshot PC may differ.");
             return Response.ok(response);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -2127,8 +2128,7 @@ public class DebuggerService {
                     DebuggerTransferSemantics.planChunks(length, MAX_MEMORY_READ);
             Target target = getTarget(ctx);
             if (target != null && target.isValid()) {
-                DebuggerStateWaiter.ExecutionState state = DebuggerStateWaiter.state(
-                        target, createTraceActionContext(ctx));
+                DebuggerStateWaiter.ExecutionState state = executionState(ctx, target);
                 if (state != DebuggerStateWaiter.ExecutionState.STOPPED) {
                     return Response.err("Live target must be stopped before copying memory; " +
                             "use debugger_wait_for_stop (state: " +

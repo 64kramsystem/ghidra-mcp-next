@@ -18,32 +18,22 @@ import junit.framework.TestCase;
 public class DebuggerStateWaiterTest extends TestCase {
     public void testMissingTargetIsTerminated() {
         assertEquals(DebuggerStateWaiter.ExecutionState.TERMINATED,
-                DebuggerStateWaiter.stateFromActions(false, List.of()));
+                DebuggerStateWaiter.state(null, null, null));
     }
 
-    public void testNoUsableResumeActionIsAlive() {
-        Target.ActionEntry prompted = action(true, true, 100);
-
-        assertEquals(DebuggerStateWaiter.ExecutionState.ALIVE,
-                DebuggerStateWaiter.stateFromActions(true, List.of(prompted)));
-    }
-
-    public void testEnabledBestResumeActionMeansStopped() {
-        Target.ActionEntry lessSpecificRunning = action(false, false, 10);
-        Target.ActionEntry mostSpecificStopped = action(false, true, 20);
-
-        assertEquals(DebuggerStateWaiter.ExecutionState.STOPPED,
-                DebuggerStateWaiter.stateFromActions(true,
-                        List.of(lessSpecificRunning, mostSpecificStopped)));
-    }
-
-    public void testDisabledBestResumeActionMeansRunning() {
-        Target.ActionEntry lessSpecificStopped = action(false, true, 10);
-        Target.ActionEntry mostSpecificRunning = action(false, false, 20);
-
-        assertEquals(DebuggerStateWaiter.ExecutionState.RUNNING,
-                DebuggerStateWaiter.stateFromActions(true,
-                        List.of(lessSpecificStopped, mostSpecificRunning)));
+    public void testUsesProcessStateAtTargetSnapshot() {
+        Target target = mock(Target.class);
+        var trace = mock(ghidra.trace.model.Trace.class);
+        var selected = mock(ghidra.trace.model.target.TraceObject.class);
+        var process = mock(ghidra.trace.model.target.TraceObject.class);
+        when(target.isValid()).thenReturn(true);
+        when(target.getSnap()).thenReturn(42L);
+        when(selected.findSuitableInterface(ghidra.trace.model.thread.TraceProcess.class))
+                .thenReturn(process);
+        when(process.getExecutionState(42L))
+                .thenReturn(ghidra.trace.model.TraceExecutionState.TERMINATED);
+        assertEquals(DebuggerStateWaiter.ExecutionState.TERMINATED,
+                DebuggerStateWaiter.state(target, trace, selected));
     }
 
     public void testAlreadyStoppedReturnsWithoutListener() throws Exception {
@@ -142,15 +132,6 @@ public class DebuggerStateWaiterTest extends TestCase {
         } catch (InterruptedException unexpected) {
             fail(unexpected.getMessage());
         }
-    }
-
-    private Target.ActionEntry action(boolean requiresPrompt, boolean enabled,
-                                      long specificity) {
-        Target.ActionEntry action = mock(Target.ActionEntry.class);
-        when(action.requiresPrompt()).thenReturn(requiresPrompt);
-        when(action.isEnabled()).thenReturn(enabled);
-        when(action.specificity()).thenReturn(specificity);
-        return action;
     }
 
     private static final class FakeEventSource
