@@ -518,6 +518,12 @@ public class DebuggerService {
                 Target.ObjectArgumentPolicy.CURRENT_AND_RELATED);
     }
 
+    private Target.ActionEntry enabledAction(Map<String, Target.ActionEntry> actions) {
+        return actions.values().stream().filter(a -> a.isEnabled() && !a.requiresPrompt())
+                .max(java.util.Comparator.comparingLong(Target.ActionEntry::specificity))
+                .orElseThrow(() -> new IllegalStateException("No enabled action is available for the selected target"));
+    }
+
     private void invokeTargetAction(Target.ActionEntry action) throws Exception {
         if (action.requiresPrompt()) {
             throw new IllegalStateException("Action requires a Ghidra UI prompt: " +
@@ -1589,8 +1595,7 @@ public class DebuggerService {
             if (actions.isEmpty()) {
                 return Response.err("Resume action not available in current state");
             }
-            // Execute the first available resume action
-            Target.ActionEntry action = actions.values().iterator().next();
+            Target.ActionEntry action = enabledAction(actions);
             invokeTargetAction(action);
             return Response.ok(Map.of("status", "resumed"));
         } catch (Exception e) {
@@ -1690,8 +1695,85 @@ public class DebuggerService {
     // Breakpoints
     // ========================================================================
 
+    private boolean isCurrentBreakpointProcess(TraceContext ctx, Target target,
+            DebuggerStateWaiter.ProcessResolution original) {
+        TraceContext current = getContext();
+        if (current == null || current.trace != ctx.trace || getTarget(ctx) != target ||
+                !target.isValid()) {
+            return false;
+        }
+        DebuggerStateWaiter.ProcessResolution now = DebuggerStateWaiter.resolveProcess(
+                current.trace, current.coords.getObject(), target.getSnap());
+        return !now.ambiguous() &&
+                java.util.Objects.equals(original.process(), now.process());
+    }
+
+    @FunctionalInterface
+    private interface BreakpointEdit {
+        void run() throws Exception;
+    }
+
+    private boolean editBreakpoint(TraceContext ctx, Target target, boolean resumeAfterInterrupt,
+                                   BreakpointEdit edit) throws Exception {
+        if (!target.isValid()) {
+            throw new IllegalStateException("Target is no longer available");
+        }
+        TraceObject selected = ctx.coords.getObject();
+        long snap = target.getSnap();
+        DebuggerStateWaiter.ProcessResolution capturedProcess =
+                DebuggerStateWaiter.resolveProcess(ctx.trace, selected, snap);
+        if (capturedProcess.state(selected, snap) != DebuggerStateWaiter.ExecutionState.RUNNING) {
+            edit.run();
+            return false;
+        }
+        KeyPath path = capturedProcess.process() == null ? ctx.coords.getPath() :
+                capturedProcess.process().getCanonicalPath();
+        ActionContext capturedContext = new DebuggerSingleObjectPathActionContext(
+                path == null ? KeyPath.of() : path);
+        invokeTargetAction(enabledAction(target.collectActions(ActionName.INTERRUPT, capturedContext,
+                Target.ObjectArgumentPolicy.EITHER_AND_RELATED)));
+        DebuggerStateWaiter.EventSource events = new DebuggerStateWaiter.EventSource() {
+            public void addListener(DomainObjectListener listener) { ctx.trace.addListener(listener); }
+            public void removeListener(DomainObjectListener listener) { ctx.trace.removeListener(listener); }
+        };
+        DebuggerStateWaiter.WaitResult stopped = DebuggerStateWaiter.waitForStop(events,
+                () -> getTarget(ctx) == target && target.isValid()
+                        ? capturedProcess.state(selected, target.getSnap())
+                        : DebuggerStateWaiter.ExecutionState.TERMINATED,
+                ACTION_TIMEOUT_MS);
+        if (!stopped.stopped()) {
+            throw new IllegalStateException("Interrupt did not produce a recorded stopped state; breakpoint was not edited and target was not resumed");
+        }
+        if (!isCurrentBreakpointProcess(ctx, target, capturedProcess)) {
+            throw new IllegalStateException("Target or process changed before breakpoint edit; no edit or resume was attempted");
+        }
+        try {
+            edit.run();
+        } catch (Exception e) {
+            throw new IllegalStateException("Breakpoint edit failed; no automatic resume was attempted: " + e.getMessage(), e);
+        }
+        if (resumeAfterInterrupt) {
+            if (!isCurrentBreakpointProcess(ctx, target, capturedProcess) ||
+                    capturedProcess.state(selected, target.getSnap()) !=
+                            DebuggerStateWaiter.ExecutionState.STOPPED) {
+                throw new IllegalStateException("Breakpoint edit succeeded, but target state changed; it was not resumed");
+            }
+            try {
+                invokeTargetAction(enabledAction(target.collectActions(ActionName.RESUME, capturedContext,
+                        Target.ObjectArgumentPolicy.EITHER_AND_RELATED)));
+            } catch (Exception e) {
+                throw new IllegalStateException("Breakpoint edit succeeded, but resume failed; target may remain stopped: " + e.getMessage(), e);
+            }
+        }
+        return true;
+    }
+
+    public Response setBreakpoint(String address, String kind, long length) {
+        return setBreakpoint(address, kind, length, false);
+    }
+
     @McpTool(path = "/debugger/set_breakpoint", method = "POST",
-            description = "Set a breakpoint/watchpoint: x=software execute, X=hardware execute, " +
+            description = "Set a breakpoint/watchpoint. A running target is interrupted and left stopped unless resume_after_interrupt is true; a concurrent independent stop cannot be distinguished; x=software execute, X=hardware execute, " +
                     "R=read, W=write, RW=read/write. Execute breakpoints require length 1.")
     public Response setBreakpoint(
             @Param(value = "address",
@@ -1699,7 +1781,9 @@ public class DebuggerService {
             @Param(value = "kind", defaultValue = "x",
                     schemaFragment = "{\"enum\":[\"x\",\"X\",\"R\",\"W\",\"RW\"]}") String kind,
             @Param(value = "length", defaultValue = "1", strictInteger = true,
-                    description = "Watchpoint range length in bytes (1..65536)") long length) {
+                    description = "Watchpoint range length in bytes (1..65536)") long length,
+            @Param(value = "resume_after_interrupt", defaultValue = "false",
+                    description = "Resume after automatically interrupting; may also resume an independent concurrent stop") boolean resumeAfterInterrupt) {
         TraceContext ctx = getContext();
         if (ctx == null) return noTrace();
         Target target = getTarget(ctx);
@@ -1716,13 +1800,15 @@ public class DebuggerService {
                 return Response.err("Target does not support breakpoint kind " + kind);
             }
             AddressRange range = new AddressRangeImpl(addr, length);
-            target.placeBreakpointAsync(range, kinds, "", "")
-                    .get(ACTION_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            boolean interrupted = editBreakpoint(ctx, target, resumeAfterInterrupt, () -> target.placeBreakpointAsync(range, kinds, "", "")
+                    .get(ACTION_TIMEOUT_MS, TimeUnit.MILLISECONDS));
             return Response.ok(Map.of(
                     "address", addr.toString(),
                     "kind", kind,
                     "length", length,
-                    "status", "set"));
+                    "status", "set",
+                    "auto_interrupted", interrupted,
+                    "resumed_after_interrupt", interrupted && resumeAfterInterrupt));
         } catch (Exception e) {
             return Response.err("Failed to set breakpoint: " + e.getMessage());
         }
@@ -1758,11 +1844,17 @@ public class DebuggerService {
         }
     }
 
+    public Response removeBreakpoint(String address) {
+        return removeBreakpoint(address, false);
+    }
+
     @McpTool(path = "/debugger/remove_breakpoint", method = "POST",
-            description = "Remove a breakpoint at an address")
+            description = "Remove a breakpoint at an address. A running target is interrupted and left stopped unless resume_after_interrupt is true; a concurrent independent stop cannot be distinguished")
     public Response removeBreakpoint(
             @Param(value = "address",
-                    description = "Address of breakpoint to remove") String addressStr) {
+                    description = "Address of breakpoint to remove") String addressStr,
+            @Param(value = "resume_after_interrupt", defaultValue = "false",
+                    description = "Resume after automatically interrupting; may also resume an independent concurrent stop") boolean resumeAfterInterrupt) {
         TraceContext ctx = getContext();
         if (ctx == null) return noTrace();
 
@@ -1785,10 +1877,20 @@ public class DebuggerService {
             if (atAddr.isEmpty()) {
                 return Response.err("No breakpoint at " + addr);
             }
-            CompletableFuture<Void> future =
-                    bpSvc.deleteAll(atAddr, ctx.trace);
-            future.get(ACTION_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-            return Response.ok(Map.of("address", addr.toString(), "status", "removed"));
+            Target target = getTarget(ctx);
+            ghidra.app.services.DebuggerControlService control =
+                    ctx.tool.getService(ghidra.app.services.DebuggerControlService.class);
+            boolean emulated = control != null && control.getCurrentMode(ctx.trace) != null &&
+                    control.getCurrentMode(ctx.trace).useEmulatedBreakpoints();
+            boolean interrupted = false;
+            if (target == null || !target.isValid() || emulated) {
+                bpSvc.deleteAll(atAddr, ctx.trace).get(ACTION_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            } else {
+                interrupted = editBreakpoint(ctx, target, resumeAfterInterrupt,
+                        () -> bpSvc.deleteAll(atAddr, ctx.trace).get(ACTION_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            }
+            return Response.ok(Map.of("address", addr.toString(), "status", "removed",
+                    "auto_interrupted", interrupted, "resumed_after_interrupt", interrupted && resumeAfterInterrupt));
         } catch (Exception e) {
             return Response.err("Failed to remove breakpoint: " + e.getMessage());
         }
