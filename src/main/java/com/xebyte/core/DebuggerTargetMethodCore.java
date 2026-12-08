@@ -545,6 +545,10 @@ final class DebuggerTargetMethodCore {
 
     private static Object decodeObject(
             Trace trace, long snapshot, Object raw, String field) {
+        if (!(raw instanceof Map<?, ?>)) {
+            throw problem("invalid_argument", field
+                + " must be a JSON object such as {\"object_path\":\"Inferiors[1]\"}");
+        }
         Map<String, Object> map =
             requireExactMap(
                 raw, field, Set.of("object_path"),

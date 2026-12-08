@@ -7,6 +7,7 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- Add `debugger_close_trace` to release open traces for deletion. Target-method discovery and validation explain the `object_path` argument format for detach and other trace objects.
 - Declare the existing numeric input bounds for `inspect_memory_content`, `debugger_search_memory_history`, `get_listing_range`, and `export_full_listing` in the MCP schema.
 
 ## 0.121.2

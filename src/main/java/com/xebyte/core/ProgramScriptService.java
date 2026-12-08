@@ -638,7 +638,9 @@ public class ProgramScriptService {
             return Response.ok(JsonHelper.mapOf(
                 "success", true, "path", filePath));
         } catch (Exception e) {
-            return Response.err("Failed to delete project file: " + e.getMessage());
+            return Response.err("Failed to delete project file: " + e.getMessage()
+                + ". If this is an open debug trace, use debugger_traces to find its path"
+                + " and debugger_close_trace to close it before retrying.");
         }
     }
 

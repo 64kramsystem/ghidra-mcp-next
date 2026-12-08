@@ -56,6 +56,9 @@ import ghidra.trace.model.stack.TraceStack;
 import ghidra.trace.model.stack.TraceStackFrame;
 import ghidra.trace.model.thread.TraceThread;
 import ghidra.trace.model.target.path.KeyPath;
+import ghidra.trace.model.target.TraceObject;
+import ghidra.trace.model.target.schema.TraceObjectSchema;
+import ghidra.trace.model.target.schema.TraceObjectSchema.SchemaName;
 import ghidra.util.Msg;
 import ghidra.util.Swing;
 import ghidra.util.task.CancelledListener;
@@ -1342,6 +1345,13 @@ public class DebuggerService {
                             new LinkedHashMap<>();
                     item.put("name", parameter.name());
                     item.put("type", parameter.type());
+                    TraceObjectSchema rootSchema = discovery.context().trace()
+                            .getObjectManager().getRootSchema();
+                    TraceObjectSchema schema = rootSchema == null ? null : rootSchema.getContext()
+                            .getSchemaOrNull(new SchemaName(parameter.type()));
+                    if (schema != null && schema.getType() == TraceObject.class) {
+                        item.put("input_format", "{\"object_path\":\"<canonical trace object path>\"}");
+                    }
                     item.put("required",
                             parameter.required());
                     item.put("default_available",
@@ -1385,7 +1395,7 @@ public class DebuggerService {
             @Param(value = "arguments",
                     source = ParamSource.BODY,
                     schemaFragment = "{\"type\":\"object\"}",
-                    description = "Native JSON object of typed remote-method arguments") Object arguments,
+                    description = "Native JSON object of typed remote-method arguments; trace object values use {\"object_path\":\"<canonical path>\"}") Object arguments,
             @Param(value = "timeout_ms",
                     source = ParamSource.BODY,
                     strictInteger = true,
@@ -1496,6 +1506,7 @@ public class DebuggerService {
         for (Trace t : traceMgr.getOpenTraces()) {
             Map<String, Object> info = new LinkedHashMap<>();
             info.put("name", t.getName());
+            info.put("path", t.getDomainFile() == null ? null : t.getDomainFile().getPathname());
             info.put("current", t == current);
             try {
                 info.put("module_count",
@@ -1508,6 +1519,55 @@ public class DebuggerService {
             traces.add(info);
         }
         return Response.ok(traces);
+    }
+
+    @McpTool(path = "/debugger/close_trace", method = "POST",
+            description = "Close an open trace by exact project path; disconnects its live target and discards unsaved trace changes")
+    public Response closeTrace(
+            @Param(value = "path", source = ParamSource.BODY,
+                    description = "Exact project path from debugger_traces") String path) {
+        if (path == null || !path.startsWith("/") || path.endsWith("/")) {
+            return Response.err("path must be an exact absolute project file path");
+        }
+        PluginTool tool = getDebuggerTool();
+        if (tool == null) return noDebugger();
+        DebuggerTraceManagerService manager = tool.getService(DebuggerTraceManagerService.class);
+        if (manager == null) return noDebugger();
+        Project project = tool.getProject();
+        if (project == null) return Response.err("No project is currently open");
+        var file = project.getProjectData().getFile(path);
+        if (file == null) return Response.err("Project file not found: " + path);
+        AtomicReference<String> error = new AtomicReference<>();
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                List<Trace> matches = manager.getOpenTraces().stream()
+                    .filter(trace -> trace.getDomainFile() != null
+                        && path.equals(trace.getDomainFile().getPathname())
+                        && Objects.equals(file.getProjectLocator(),
+                            trace.getDomainFile().getProjectLocator())).toList();
+                if (matches.size() != 1) {
+                    error.set("Expected one open trace at " + path + "; found " + matches.size());
+                    return;
+                }
+                manager.closeTraceNoConfirm(matches.get(0));
+            });
+        } catch (Exception e) {
+            return Response.err("Failed to close trace: " + e.getMessage());
+        }
+        if (error.get() != null) return Response.err(error.get());
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        try {
+            while (file.isOpen() && System.nanoTime() < deadline) {
+                Thread.sleep(100);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Response.err("Trace close was requested, but waiting for release was interrupted: " + path);
+        }
+        boolean released = !file.isOpen();
+        return Response.ok(Map.of("success", true, "path", path, "released", released,
+            "note", released ? "Trace released; delete_project_file can now delete it."
+                : "Trace close was requested, but the file is still in use after 10 seconds; inspect other consumers before deleting."));
     }
 
     // ========================================================================
