@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+## 0.122.0
+
 - Breakpoint edits interrupt a running target and report whether it was resumed. Set `resume_after_interrupt=true` to resume after a successful edit.
 - Derive debugger execution state from the target snapshot and distinguish a wait timeout from an observed stop. Selected snapshot coordinates remain separate from live execution.
 - Add `debugger_close_trace` to release open traces for deletion. Target-method discovery and validation explain the `object_path` argument format for detach and other trace objects.
