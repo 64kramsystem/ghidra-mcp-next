@@ -121,6 +121,8 @@ public class ProgramOpenOwnershipGhidraTest {
         assertNotNull(program);
         assertTrue(provider.ownsProgram(program));
         assertEquals(program, provider.getCurrentProgram());
+        assertNull(provider.resolveProgram("/missing"));
+        assertTrue(service.closeProgram("/fixt") instanceof Response.Err);
         assertEquals(1, provider.getAllOpenPrograms().length);
         JsonObject listed = json(service.listOpenPrograms());
         assertEquals("mcp", listed.getAsJsonArray("programs").get(0)
@@ -137,6 +139,8 @@ public class ProgramOpenOwnershipGhidraTest {
         } finally {
             program.endTransaction(transaction, true);
         }
+        json(service.openProgramFromProject("/fixture", false));
+        assertTrue(program.isChanged());
         JsonObject refused = json(service.closeProgram("/fixture"));
         assertTrue(refused.get("error").getAsString().contains("Save modified"));
         assertTrue(provider.ownsProgram(program));

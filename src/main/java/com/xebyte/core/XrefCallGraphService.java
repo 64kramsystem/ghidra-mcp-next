@@ -63,7 +63,7 @@ public final class XrefCallGraphService {
         while (references.hasNext()) {
             referencesTo.add(references.next());
         }
-        referencesTo.sort(referenceComparator());
+        // Listing continuations supply an offset in this stored order.
         List<Map<String, Object>> rows =
             referencesTo.stream().map(XrefCallGraphService::referenceRecord).toList();
         return paged(rows, offset, limit);

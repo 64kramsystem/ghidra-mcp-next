@@ -88,6 +88,9 @@ public class ProgramScriptService {
     }
 
     private void suppressAnalysisPrompt(Program program) throws Exception {
+        if (!ghidra.program.util.GhidraProgramUtilities.shouldAskToAnalyze(program)) {
+            return;
+        }
         ghidra.program.util.GhidraProgramUtilities.markProgramNotToAskToAnalyze(program);
         persistProgram(program, "Suppress analysis prompt");
     }
@@ -233,7 +236,7 @@ public class ProgramScriptService {
     /**
      * List all currently open programs in Ghidra.
      */
-    @McpTool(path = "/list_open_programs", description = "List all open programs and whether each is held by a GUI tool or MCP. If more than one program is listed, always pass the program name explicitly in subsequent tool calls — omitting it will silently target the active program, which may not be the intended one.")
+    @McpTool(path = "/list_open_programs", description = "List all open programs and whether each is held by a GUI tool or MCP. Use the project path or a unique name to select a program explicitly.")
     public Response listOpenPrograms() {
         Program[] programs = programProvider.getAllOpenPrograms();
         if (programs == null || programs.length == 0) {
@@ -282,67 +285,39 @@ public class ProgramScriptService {
             return Response.err("Program name or path is required");
         }
 
-        String search = name.trim();
-        Set<Program> matchingPrograms = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (Program program : programProvider.getAllOpenPrograms()) {
-            if (programMatches(program, search)) {
-                // A tool-held close would block the EDT on a modal "Save Program?" dialog.
+        try {
+            return threadingStrategy.executeRead(() -> {
+                ServiceUtils.ProgramOrError resolved = ServiceUtils.getProgramOrError(programProvider, name);
+                if (resolved.hasError()) {
+                    return resolved.error();
+                }
+                Program program = resolved.program();
                 if (program.isChanged()) {
                     return Response.err("Save modified program before closing: "
                         + program.getDomainFile().getPathname());
                 }
-                matchingPrograms.add(program);
-            }
-        }
-        Set<Program> closedPrograms = Collections.newSetFromMap(new IdentityHashMap<>());
-        AtomicReference<String> error = new AtomicReference<>();
-        AtomicReference<String> refused = new AtomicReference<>();
 
-        try {
-            SwingUtilities.invokeAndWait(() -> {
-                try {
-                    for (ProgramManager pm : findAllProgramManagers()) {
-                        for (Program program : pm.getAllOpenPrograms()) {
-                            if (programMatches(program, search)) {
-                                // Re-check on the EDT: a change queued since the pre-check would
-                                // otherwise open the modal "Save Program?" dialog.
-                                if (program.isChanged()) {
-                                    refused.set("Save modified program before closing: "
-                                        + program.getDomainFile().getPathname());
-                                } else if (pm.closeProgram(program, false)) {
-                                    closedPrograms.add(program);
-                                }
-                            }
+                boolean closed = false;
+                for (ProgramManager manager : findAllProgramManagers()) {
+                    if (Arrays.stream(manager.getAllOpenPrograms()).anyMatch(open -> open == program)) {
+                        if (!manager.closeProgram(program, false)) {
+                            return Response.err("Could not close program: " + name);
                         }
+                        closed = true;
                     }
-                } catch (Exception e) {
-                    error.set(e.getMessage() != null ? e.getMessage() : e.toString());
                 }
+                if (programProvider.closeProgram(program)) {
+                    closed = true;
+                }
+                if (!closed) {
+                    return Response.err("Could not close program: " + name);
+                }
+                return Response.ok(JsonHelper.mapOf("success", true, "closed_count", 1, "name", name));
             });
         } catch (Exception e) {
-            return Response.err("Failed to close program: " +
-                    (e.getMessage() != null ? e.getMessage() : e.toString()));
+            return Response.err("Failed to close program: "
+                + (e.getMessage() != null ? e.getMessage() : e.toString()));
         }
-
-        if (refused.get() != null) {
-            return Response.err(refused.get());
-        }
-
-        for (Program program : matchingPrograms) {
-            if (programProvider.closeProgram(program)) {
-                closedPrograms.add(program);
-            }
-        }
-
-        if (error.get() != null) {
-            return Response.err("Failed to close program: " + error.get());
-        }
-
-        return Response.ok(JsonHelper.mapOf(
-            "success", true,
-            "closed_count", closedPrograms.size(),
-            "name", search
-        ));
     }
 
 
@@ -683,12 +658,7 @@ public class ProgramScriptService {
         Program[] openPrograms = programProvider.getAllOpenPrograms();
         for (Program prog : openPrograms) {
             if (prog.getDomainFile().getPathname().equals(path)) {
-                // Already open, just switch to it
-                try {
-                    suppressAnalysisPrompt(prog);
-                } catch (Exception e) {
-                    Msg.warn(this, "Failed to save analysis prompt flags: " + e.getMessage());
-                }
+                boolean analyzed = autoAnalyze && runAutoAnalysisAndPersistFlags(prog, true);
                 programProvider.setCurrentProgram(prog);
                 boolean isCurrent = programProvider.getCurrentProgram() == prog;
                 return Response.ok(JsonHelper.mapOf(
@@ -699,7 +669,8 @@ public class ProgramScriptService {
                     "name", prog.getName(),
                     "path", path,
                     "held_by", programProvider.ownsProgram(prog) ? "mcp" : "tool",
-                    "is_current", isCurrent
+                    "is_current", isCurrent,
+                    "auto_analyzed", analyzed
                 ));
             }
         }
@@ -712,8 +683,6 @@ public class ProgramScriptService {
             if (program == null) {
                 return Response.err("Failed to open program: " + path);
             }
-
-            ghidra.program.util.GhidraProgramUtilities.markProgramNotToAskToAnalyze(program);
 
             boolean analyzed = false;
             if (autoAnalyze) {
@@ -969,21 +938,6 @@ public class ProgramScriptService {
         }
     }
 
-
-    private boolean programMatches(Program prog, String programName) {
-        if (prog == null || programName == null || programName.isEmpty()) {
-            return true;
-        }
-        String searchName = programName.trim();
-        if (prog.getName().equalsIgnoreCase(searchName)) {
-            return true;
-        }
-        if (prog.getDomainFile() != null) {
-            String path = prog.getDomainFile().getPathname();
-            return path.equalsIgnoreCase(searchName) || path.toLowerCase().contains(searchName.toLowerCase());
-        }
-        return false;
-    }
 
     // ========================================================================
     // Script Execution

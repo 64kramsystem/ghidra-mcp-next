@@ -827,6 +827,9 @@ public class DebuggerService {
         try {
             ghidra.program.model.listing.Program program =
                     programProvider.resolveProgram(programName);
+            if (program == null && programName != null && !programName.isEmpty()) {
+                return Response.err("Open program missing or ambiguous: " + programName);
+            }
             Collection<TraceRmiLaunchOffer> offers = launcherSvc.getOffers(program);
             if (offers.isEmpty()) {
                 return Response.err("No debugger launch offers are available for " +
@@ -2416,7 +2419,9 @@ public class DebuggerService {
             ghidra.program.model.listing.Program program =
                     programProvider.resolveProgram(programName);
             if (program == null) {
-                return Response.err("No program available. Open a program first.");
+                return Response.err(programName == null || programName.isEmpty()
+                        ? "No program available. Open a program first."
+                        : "Open program missing or ambiguous: " + programName);
             }
 
             return launchOfferResponse(launcherSvc.getOffers(program), configName);

@@ -12,6 +12,9 @@ Complete version history for the GhidraMCP-next project.
 - `create_project` and `create_and_connect_project` return the absolute `.gpr` path accepted by `open_project`. Project creation errors that report a destination also use the marker path.
 - The bridge rejects empty tool schemas before publishing tools, preserving the existing connection on a failed refresh.
 - The bridge caps HTTP response bodies at 8 MiB. Oversized responses return an error without retrying the Ghidra operation.
+- Resolve explicit programs by exact project path or unique name. Closing, exporting, and debugger operations reject missing or ambiguous selectors.
+- Reopening a program saves only when explicitly running auto-analysis. Structure editors accept qualified type paths, and placeholder replacement preserves existing uses and rolls back on failure.
+- Use the project path for listing page replays and preserve reference order for xref continuations. Update the DOS integration check for the current debugger status response.
 
 ## 0.122.0
 

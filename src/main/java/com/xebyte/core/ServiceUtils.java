@@ -534,12 +534,14 @@ public final class ServiceUtils {
                 StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < all.length; i++) {
                     if (i > 0) sb.append(", ");
-                    sb.append(all[i].getName());
+                    Program candidate = all[i];
+                    sb.append(candidate.getDomainFile() == null
+                        ? candidate.getName() : candidate.getDomainFile().getPathname());
                 }
                 available = " Available programs: " + sb;
             }
             String msg = programName != null && !programName.isEmpty()
-                    ? "Program not found: " + programName + available
+                    ? "Program missing or ambiguous: " + programName + available
                     : "No program loaded." + available;
             return new ProgramOrError(null, Response.err(msg));
         }

@@ -2,6 +2,7 @@ package com.xebyte.core;
 
 import static org.junit.Assert.*;
 
+import java.util.List;
 import java.util.Map;
 
 import org.junit.After;
@@ -72,6 +73,28 @@ public class DataTypeEditingGhidraTest {
         assertTrue(forced.toJson(), forced instanceof Response.Text);
         assertNull(dtm.getDataType("/Types/State"));
         assertNull(program.getListing().getDefinedDataAt(address));
+    }
+
+    @Test
+    public void replacingPlaceholderValidatesFieldsAndRetainsAppliedType() throws Exception {
+        DataTypeManager dtm = program.getDataTypeManager();
+        Address address = builder.addr("0x1000");
+        threading.executeWrite(program, "Create placeholder", () -> {
+            StructureDataType type = new StructureDataType(new CategoryPath("/Types"), "State", 0);
+            type.add(ByteDataType.dataType);
+            program.getListing().createData(address, dtm.addDataType(type, null));
+            return null;
+        });
+
+        assertTrue(service.createStruct("State", List.of(Map.of(
+            "name", "value", "type", "missing_type")), true, "") instanceof Response.Err);
+        assertEquals(1, dtm.getDataType("/Types/State").getLength());
+        assertTrue(service.createStruct("State", List.of(
+            Map.of("name", "first", "type", "byte"),
+            Map.of("name", "second", "type", "byte")), true, "") instanceof Response.Text);
+        assertEquals(2, dtm.getDataType("/Types/State").getLength());
+        assertEquals("/Types/State",
+            program.getListing().getDefinedDataAt(address).getDataType().getPathName());
     }
 
     @Test

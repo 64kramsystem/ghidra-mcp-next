@@ -214,7 +214,7 @@ public class DataTypeService {
                     + "\"required\":[\"name\",\"type\"]}}")
                 List<Map<String, Object>> fieldValues,
             @Param(value = "replace_placeholder", source = ParamSource.BODY, defaultValue = "false",
-                   description = "If true and a same-named type exists with size <= 1 byte (typical /Demangler stub), delete it first then create the struct.") boolean replacePlaceholder,
+                   description = "If true and a same-named type exists with size <= 1 byte (typical /Demangler stub), replace it after validating the new structure.") boolean replacePlaceholder,
             @Param(value = "program", description = "Target program name", defaultValue = "") String programName) {
         if (name == null || name.isEmpty()) {
             return Response.err("Structure name is required");
@@ -235,22 +235,6 @@ public class DataTypeService {
             List<FieldDefinition> fields = parseFields(fieldValues);
 
             DataTypeManager dtm = program.getDataTypeManager();
-
-            // Check if struct already exists
-            DataType existingType = ServiceUtils.findDataTypeByNameInAllCategories(dtm, name);
-            if (existingType != null) {
-                if (replacePlaceholder && existingType.getLength() <= 1) {
-                    if (!deletePlaceholderType(program, existingType, name, new StringBuilder())) {
-                        return Response.err("Failed to remove 1-byte placeholder '"
-                                + existingType.getPathName() + "' before create_struct");
-                    }
-                } else {
-                    return Response.err("Structure with name '" + name + "' already exists"
-                            + " (" + existingType.getPathName() + ", " + existingType.getLength()
-                            + " bytes). Use replace_placeholder=true for 1-byte stubs, "
-                            + "or rename/delete the existing type first.");
-                }
-            }
 
             // Pre-resolve all field types before entering the transaction
             Map<FieldDefinition, DataType> resolvedTypes = new java.util.LinkedHashMap<>();
@@ -301,8 +285,19 @@ public class DataTypeService {
                         }
                     }
 
-                    // Add the structure to the data type manager
-                    DataType createdStruct = dtm.addDataType(struct, null);
+                    List<DataType> existingTypes = new ArrayList<>();
+                    dtm.findDataTypes(name, existingTypes);
+                    existingTypes.removeIf(type -> !name.equals(type.getName()));
+                    if (existingTypes.size() > 1) {
+                        throw new IllegalArgumentException("Ambiguous data type name: " + name);
+                    }
+                    DataType existing = existingTypes.isEmpty() ? null : existingTypes.getFirst();
+                    if (existing != null && (!replacePlaceholder || existing.getLength() > 1)) {
+                        throw new IllegalArgumentException("Data type already exists: " + existing.getPathName());
+                    }
+                    DataType createdStruct = existing == null
+                        ? dtm.addDataType(struct, null)
+                        : dtm.replaceDataType(existing, struct, true);
 
                     successFlag.set(true);
                     resultMsg.append("Successfully created structure '").append(name).append("' with ")
@@ -1031,10 +1026,8 @@ public class DataTypeService {
         try {
             threadingStrategy.executeWrite(program, "Modify struct field", () -> {
                 DataTypeManager dtm = program.getDataTypeManager();
-                DataType dataType = ServiceUtils.findDataTypeByNameInAllCategories(dtm, structName);
-
+                DataType dataType = resolveExactDataType(dtm, structName, result);
                 if (dataType == null) {
-                    result.append("Structure not found: ").append(structName);
                     return null;
                 }
 
@@ -1138,9 +1131,8 @@ public class DataTypeService {
         try {
             threadingStrategy.executeWrite(program, "Resize structure: " + name, () -> {
                 DataTypeManager dtm = program.getDataTypeManager();
-                DataType dataType = ServiceUtils.findDataTypeByNameInAllCategories(dtm, name);
+                DataType dataType = resolveExactDataType(dtm, name, result);
                 if (dataType == null) {
-                    result.append("Structure not found: ").append(name);
                     return null;
                 }
                 if (!(dataType instanceof Structure)) {
@@ -1223,28 +1215,6 @@ public class DataTypeService {
         }
     }
 
-    boolean deletePlaceholderType(Program program, DataType dataType, String logicalName,
-                                         StringBuilder result) {
-        AtomicBoolean success = new AtomicBoolean(false);
-        try {
-            threadingStrategy.executeWrite(program, "Delete placeholder type " + logicalName, () -> {
-                DataTypeManager dtm = program.getDataTypeManager();
-                boolean deleted = dtm.remove(dataType);
-                if (deleted) {
-                    result.append("Removed placeholder '").append(dataType.getPathName()).append("'");
-                    success.set(true);
-                } else {
-                    result.append("Could not remove '").append(dataType.getPathName())
-                            .append("' (in use or locked)");
-                }
-                return null;
-            });
-        } catch (Exception e) {
-            result.append("Error: ").append(e.getMessage());
-        }
-        return success.get();
-    }
-
     /**
      * Add a new field to an existing structure
      */
@@ -1269,10 +1239,8 @@ public class DataTypeService {
         try {
             threadingStrategy.executeWrite(program, "Add struct field", () -> {
                 DataTypeManager dtm = program.getDataTypeManager();
-                DataType dataType = ServiceUtils.findDataTypeByNameInAllCategories(dtm, structName);
-
+                DataType dataType = resolveExactDataType(dtm, structName, result);
                 if (dataType == null) {
-                    result.append("Structure not found: ").append(structName);
                     return null;
                 }
 
@@ -1339,10 +1307,8 @@ public class DataTypeService {
         try {
             threadingStrategy.executeWrite(program, "Remove struct field", () -> {
                 DataTypeManager dtm = program.getDataTypeManager();
-                DataType dataType = ServiceUtils.findDataTypeByNameInAllCategories(dtm, structName);
-
+                DataType dataType = resolveExactDataType(dtm, structName, result);
                 if (dataType == null) {
-                    result.append("Structure not found: ").append(structName);
                     return null;
                 }
 

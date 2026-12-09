@@ -81,47 +81,23 @@ public class MultiToolProgramProvider implements ProgramProvider {
 
     @Override
     public Program getProgram(String name) {
-        if (name == null || name.trim().isEmpty()) {
+        if (name == null || name.isEmpty()) {
             return getCurrentProgram();
         }
-        String searchName = name.trim();
-
-        Program[] programs = getAllOpenPrograms();
-
-        // Exact project-path match (case-insensitive)
-        for (Program prog : programs) {
-            if (prog.getDomainFile() != null
-                    && prog.getDomainFile().getPathname().equalsIgnoreCase(searchName)) {
-                return prog;
+        Program match = null;
+        for (Program program : getAllOpenPrograms()) {
+            boolean matches = name.startsWith("/")
+                ? program.getDomainFile() != null
+                    && name.equals(program.getDomainFile().getPathname())
+                : name.equalsIgnoreCase(program.getName());
+            if (matches) {
+                if (match != null) {
+                    return null;
+                }
+                match = program;
             }
         }
-
-        // Exact name match (case-insensitive)
-        for (Program prog : programs) {
-            if (prog.getName().equalsIgnoreCase(searchName)) {
-                return prog;
-            }
-        }
-
-        // Partial match on path
-        for (Program prog : programs) {
-            if (prog.getDomainFile() != null
-                    && prog.getDomainFile().getPathname().toLowerCase().contains(searchName.toLowerCase())) {
-                return prog;
-            }
-        }
-
-        // Match without extension
-        for (Program prog : programs) {
-            String pname = prog.getName();
-            String nameNoExt = pname.contains(".") ?
-                pname.substring(0, pname.lastIndexOf('.')) : pname;
-            if (nameNoExt.equalsIgnoreCase(searchName)) {
-                return prog;
-            }
-        }
-
-        return null;
+        return match;
     }
 
     @Override

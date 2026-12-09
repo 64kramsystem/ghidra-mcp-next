@@ -252,8 +252,12 @@ def main() -> None:
                 stdout=(logs / "dos-launcher.log").open("w"), stderr=subprocess.STDOUT,
                 start_new_session=True)
             def gdb_ready():
-                state = client.target_methods()
-                return str(state.get("connection_description", "")).startswith("gdb-") and state.get("pc") is not None
+                state = client.call_get("/debugger/status", {})
+                return (
+                    state.get("target_valid") is True
+                    and str(state.get("connection_description", "")).startswith("gdb-")
+                    and state.get("thread") is not None
+                )
 
             wait_for(gdb_ready, child, "DOS GDB TraceRMI agent")
             registers = client.call_get("/debugger/registers", {})

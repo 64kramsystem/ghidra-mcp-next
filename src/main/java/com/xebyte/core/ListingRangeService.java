@@ -315,7 +315,8 @@ public final class ListingRangeService {
         if (compact) {
             response.put("compact", true);
             Map<String, Object> arguments = new LinkedHashMap<>();
-            arguments.put("program", program.getName());
+            arguments.put("program", program.getDomainFile() == null
+                ? program.getName() : program.getDomainFile().getPathname());
             arguments.put("start", address(pageStart));
             arguments.put("end", address(returnedEnd));
             arguments.put("max_units", maxUnits);

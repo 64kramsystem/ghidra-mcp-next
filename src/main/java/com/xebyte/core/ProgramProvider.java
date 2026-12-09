@@ -30,10 +30,10 @@ public interface ProgramProvider {
     Program getCurrentProgram();
 
     /**
-     * Get a program by its name.
+     * Get a program by exact project path or unique name.
      *
      * @param name The program name to look up
-     * @return The matching program, or null if not found
+     * @return The matching program, or null if missing or ambiguous
      */
     Program getProgram(String name);
 
@@ -100,7 +100,6 @@ public interface ProgramProvider {
         if (name == null || name.isEmpty()) {
             return getCurrentProgram();
         }
-        Program program = getProgram(name);
-        return program != null ? program : getCurrentProgram();
+        return getProgram(name);
     }
 }
