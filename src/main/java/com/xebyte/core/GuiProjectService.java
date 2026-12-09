@@ -119,7 +119,7 @@ public final class GuiProjectService {
     }
 
     @McpTool(path = "/create_project", method = "POST",
-        description = "Create and activate a new local Ghidra project; refuses unsaved data or busy/unclosable tools before replacing the active project")
+        description = "Create and activate a new local Ghidra project and return its .gpr path; refuses unsaved data or busy/unclosable tools before replacing the active project")
     public Response createProject(
             @Param(value = "parentDir", source = ParamSource.BODY,
                 description = "Existing local directory that will contain the project")
@@ -153,7 +153,6 @@ public final class GuiProjectService {
 
         Path markerPath = locator.getMarkerFile().toPath();
         Path projectDirPath = locator.getProjectDir().toPath();
-        String destination = destination(parent, locator.getName());
         if (security.resolveWithinFileRoot(parent.getPath()) == null
                 || security.resolveWithinFileRoot(markerPath.toString()) == null
                 || security.resolveWithinFileRoot(projectDirPath.toString()) == null) {
@@ -161,7 +160,7 @@ public final class GuiProjectService {
         }
         if (artifactsExist(markerPath, projectDirPath)) {
             return error("destination_exists", "Project destination already exists: "
-                + destination);
+                + markerPath);
         }
 
         ProjectManager manager = projectManagerSupplier.get();
@@ -172,9 +171,9 @@ public final class GuiProjectService {
         Response[] result = new Response[1];
         try {
             runOnEdt(() -> result[0] = createOnEdt(
-                parent, locator, manager, markerPath, projectDirPath, destination));
+                parent, locator, manager, markerPath, projectDirPath));
         } catch (Exception e) {
-            return creationError(destination, artifactsExist(markerPath, projectDirPath),
+            return creationError(markerPath, artifactsExist(markerPath, projectDirPath),
                 "EDT invocation failed: " + message(e));
         }
         return result[0];
@@ -385,7 +384,7 @@ public final class GuiProjectService {
     }
 
     private Response createOnEdt(File parent, ProjectLocator locator, ProjectManager manager,
-            Path markerPath, Path projectDirPath, String destination) {
+            Path markerPath, Path projectDirPath) {
         if (!parent.exists()) {
             return error("parent_not_found", "Parent directory does not exist: " + parent);
         }
@@ -394,11 +393,11 @@ public final class GuiProjectService {
         }
         if (artifactsExist(markerPath, projectDirPath)) {
             return error("destination_exists", "Project destination already exists: "
-                + destination);
+                + markerPath);
         }
         ActiveProjectController activeProjects = activeProjectControllerSupplier.get();
         if (activeProjects == null) {
-            return creationError(destination, false,
+            return creationError(markerPath, false,
                 "FrontEndTool is not available for project activation");
         }
 
@@ -437,7 +436,7 @@ public final class GuiProjectService {
             return Response.ok(JsonHelper.mapOf(
                 "success", true,
                 "project", created.getName(),
-                "path", destination,
+                "path", markerPath.toString(),
                 "active", true));
         } catch (Exception e) {
             boolean cleaned = true;
@@ -452,7 +451,7 @@ public final class GuiProjectService {
             if (!cleaned) {
                 detail += "; cleanup failed and the partial project remains active";
             }
-            return creationError(destination,
+            return creationError(markerPath,
                 createdKnown || artifactsExist(markerPath, projectDirPath), detail);
         }
     }
@@ -520,21 +519,17 @@ public final class GuiProjectService {
             || Files.exists(projectDirPath, LinkOption.NOFOLLOW_LINKS);
     }
 
-    private String destination(File parent, String name) {
-        return parent.toPath().resolve(name).toString();
-    }
-
     private String message(Exception e) {
         String detail = e.getMessage();
         return e.getClass().getSimpleName() + (detail != null ? ": " + detail : "");
     }
 
-    private Response creationError(String destination, boolean created, String message) {
+    private Response creationError(Path markerPath, boolean created, String message) {
         return Response.ok(JsonHelper.mapOf(
             "success", false,
             "category", "project_creation_failed",
             "message", message,
-            "path", destination,
+            "path", markerPath.toString(),
             "created", created));
     }
 

@@ -246,7 +246,7 @@ public class GuiProjectServiceTest {
             "create:true", "tool:created:true"), events);
         assertEquals(Boolean.TRUE, result.get("success"));
         assertEquals("NewProject", result.get("project"));
-        assertEquals(parent.resolve("NewProject").toString(), result.get("path"));
+        assertEquals(parent.resolve("NewProject.gpr").toString(), result.get("path"));
         assertEquals(Boolean.TRUE, result.get("active"));
         assertSame(created, AppInfo.getActiveProject());
         assertSame(created, controller.getActiveProject());
@@ -273,7 +273,7 @@ public class GuiProjectServiceTest {
 
         assertEquals(Boolean.TRUE, result.get("success"));
         assertEquals("NewProject", result.get("project"));
-        assertEquals(parent.resolve("NewProject").toString(), result.get("path"));
+        assertEquals(parent.resolve("NewProject.gpr").toString(), result.get("path"));
     }
 
     @Test
@@ -901,7 +901,7 @@ public class GuiProjectServiceTest {
 
         assertError(result, "project_creation_failed");
         assertEquals(Boolean.FALSE, result.get("created"));
-        assertEquals(parent.resolve("NewProject").toString(), result.get("path"));
+        assertEquals(parent.resolve("NewProject.gpr").toString(), result.get("path"));
         verify(previous).save();
         verify(previous).close();
         assertNull(AppInfo.getActiveProject());
@@ -951,7 +951,7 @@ public class GuiProjectServiceTest {
 
         assertError(result, "project_creation_failed");
         assertEquals(Boolean.TRUE, result.get("created"));
-        assertEquals(parent.resolve("NewProject").toString(), result.get("path"));
+        assertEquals(parent.resolve("NewProject.gpr").toString(), result.get("path"));
         verify(created).close();
         assertNull(AppInfo.getActiveProject());
         assertNull(toolProject.get());
@@ -983,7 +983,7 @@ public class GuiProjectServiceTest {
 
         assertEquals(Boolean.TRUE, result.get("success"));
         assertEquals("NewProject", result.get("project"));
-        assertEquals(parent.resolve("NewProject").toString(), result.get("path"));
+        assertEquals(parent.resolve("NewProject.gpr").toString(), result.get("path"));
     }
 
     @Test
