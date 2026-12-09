@@ -7,7 +7,18 @@ import socket
 from pathlib import Path
 from urllib.parse import urlencode
 
-from .config import READ_TIMEOUT
+from .config import MAX_RESPONSE_BYTES, READ_TIMEOUT
+
+
+class ResponseTooLargeError(ValueError):
+    """The HTTP response exceeds the bridge's buffer limit."""
+
+    def __init__(self):
+        super().__init__(
+            "Ghidra response exceeds the bridge's 8 MiB limit. "
+            "Request a smaller page or narrower result. "
+            "For writes, check Ghidra's state before retrying."
+        )
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
@@ -63,6 +74,14 @@ def request(
     try:
         connection.request(method, path, body=payload, headers=headers)
         response = connection.getresponse()
-        return response.read().decode("utf-8"), response.status
+        expected_length = response.length
+        if expected_length is not None and expected_length > MAX_RESPONSE_BYTES:
+            raise ResponseTooLargeError()
+        raw = response.read(MAX_RESPONSE_BYTES + 1)
+        if len(raw) > MAX_RESPONSE_BYTES:
+            raise ResponseTooLargeError()
+        if expected_length is not None and len(raw) < expected_length:
+            raise http.client.IncompleteRead(raw, expected_length - len(raw))
+        return raw.decode("utf-8"), response.status
     finally:
         connection.close()

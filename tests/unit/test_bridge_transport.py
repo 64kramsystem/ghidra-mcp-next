@@ -1,3 +1,4 @@
+import http.client
 import http.server
 import json
 import os
@@ -21,6 +22,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == "/oversized":
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            return
+        if self.path == "/unframed" or self.path == "/incomplete":
+            self.send_response(200)
+            if self.path == "/incomplete":
+                self.send_header("Content-Length", "10")
+            self.end_headers()
+            self.wfile.write(b"x" * (11 if self.path == "/unframed" else 9))
+            return
         self.reply(200, {"path": self.path})
 
     def do_POST(self):
@@ -80,6 +93,19 @@ def test_request_get_and_post(uds_server):
 def test_request_missing_socket_raises(tmp_path):
     with pytest.raises(OSError):
         transport.request(str(tmp_path / "missing.sock"), "GET", "/health")
+
+
+@pytest.mark.parametrize("path", ["/oversized", "/unframed"])
+def test_request_rejects_oversized_body(uds_server, monkeypatch, path):
+    monkeypatch.setattr(transport, "MAX_RESPONSE_BYTES", 10)
+    with pytest.raises(transport.ResponseTooLargeError, match="response exceeds"):
+        transport.request(uds_server, "GET", path)
+
+
+def test_bounded_read_rejects_incomplete_body(uds_server, monkeypatch):
+    monkeypatch.setattr(transport, "MAX_RESPONSE_BYTES", 10)
+    with pytest.raises(http.client.IncompleteRead):
+        transport.request(uds_server, "GET", "/incomplete")
 
 
 def test_socket_dirs_cover_runtime_locations(monkeypatch):

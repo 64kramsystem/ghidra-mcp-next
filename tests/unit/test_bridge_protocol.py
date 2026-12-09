@@ -89,7 +89,7 @@ def test_current_protocol_refreshes_tool_list_and_calls_dynamic_tool(monkeypatch
     ) in calls
 
 
-@pytest.mark.parametrize("failure", ["unavailable_schema", "partial_registration"])
+@pytest.mark.parametrize("failure", ["unavailable_schema", "empty_schema", "partial_registration"])
 def test_failed_refresh_keeps_previous_tools_callable(monkeypatch, failure):
     tool_names = ["original_tool"]
 
@@ -126,6 +126,9 @@ def test_failed_refresh_keeps_previous_tools_callable(monkeypatch, failure):
 
                 monkeypatch.setattr(transport, "request", fail_schema)
                 expected_error = "schema unavailable"
+            elif failure == "empty_schema":
+                tool_names.clear()
+                expected_error = "/mcp/schema returned no tools."
             else:
                 original_add_tool = registry.mcp.add_tool
 

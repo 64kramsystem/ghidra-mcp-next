@@ -30,6 +30,8 @@ def dispatch(
                 body=body,
                 timeout=WRITE_TIMEOUT if method == "POST" else READ_TIMEOUT,
             )
+        except transport.ResponseTooLargeError as error:
+            return json.dumps({"error": str(error)})
         except Exception as error:
             state.connection.last_error = str(error)
             return json.dumps(

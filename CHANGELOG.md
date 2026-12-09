@@ -10,6 +10,8 @@ Complete version history for the GhidraMCP-next project.
 - `delete_data_type` refuses types with dependent types or program uses unless `force=true`. Use a category-qualified path for ambiguous names.
 - `remove_struct_field` leaves undefined bytes in unpacked structures by default, preserving size and later field offsets. Pass `shrink=true` to remove those bytes. Packed structures repack.
 - `create_project` and `create_and_connect_project` return the absolute `.gpr` path accepted by `open_project`. Project creation errors that report a destination also use the marker path.
+- The bridge rejects empty tool schemas before publishing tools, preserving the existing connection on a failed refresh.
+- The bridge caps HTTP response bodies at 8 MiB. Oversized responses return an error without retrying the Ghidra operation.
 
 ## 0.122.0
 

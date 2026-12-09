@@ -4,6 +4,7 @@ import logging
 
 READ_TIMEOUT = 120
 WRITE_TIMEOUT = 300
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 STATIC_TOOL_NAMES = {
     "list_instances",
     "connect_instance",

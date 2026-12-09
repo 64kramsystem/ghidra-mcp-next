@@ -19,6 +19,8 @@ TOOL_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 def parse(raw: dict) -> list[dict]:
     if not isinstance(raw, dict) or not isinstance(raw.get("tools"), list):
         raise ValueError("Schema must contain a tools array.")
+    if not raw["tools"]:
+        raise ValueError("/mcp/schema returned no tools.")
     result: list[dict] = []
     names = set(STATIC_TOOL_NAMES)
     for item in raw["tools"]:
