@@ -5,8 +5,10 @@ import ghidra.program.model.data.*;
 import ghidra.program.model.listing.*;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryBufferImpl;
+import ghidra.program.model.symbol.ExternalLocation;
 import ghidra.program.model.symbol.SourceType;
 import ghidra.program.model.symbol.Symbol;
+import ghidra.program.model.symbol.SymbolIterator;
 import ghidra.program.model.symbol.SymbolTable;
 import ghidra.program.model.symbol.ReferenceManager;
 import ghidra.program.model.symbol.Reference;
@@ -928,9 +930,12 @@ public class DataTypeService {
     }
 
     @McpTool(path = "/delete_data_type", method = "POST",
-            description = "Delete an unused data type by name")
+            description = "Delete a data type by name; refuses referenced types unless force=true")
     public Response deleteDataType(
-            @Param(value = "type_name", source = ParamSource.BODY) String typeName,
+            @Param(value = "type_name", source = ParamSource.BODY,
+                description = "Unique name or category-qualified path") String typeName,
+            @Param(value = "force", source = ParamSource.BODY, defaultValue = "false",
+                description = "Allow deletion even if it affects existing uses") boolean force,
             @Param(value = "program", description = "Target program name", defaultValue = "") String programName) {
         if (typeName == null || typeName.isEmpty()) return Response.err("Type name is required");
 
@@ -938,37 +943,67 @@ public class DataTypeService {
         if (pe.hasError()) return pe.error();
         Program program = pe.program();
 
-        AtomicBoolean success = new AtomicBoolean(false);
-        StringBuilder result = new StringBuilder();
-
         try {
-            threadingStrategy.executeWrite(program, "Delete data type", () -> {
+            return threadingStrategy.executeWrite(program, "Delete data type", () -> {
                 DataTypeManager dtm = program.getDataTypeManager();
-                DataType dataType = ServiceUtils.findDataTypeByNameInAllCategories(dtm, typeName);
-
+                StringBuilder problem = new StringBuilder();
+                DataType dataType = resolveExactDataType(dtm, typeName, problem);
                 if (dataType == null) {
-                    result.append("Data type not found: ").append(typeName);
-                    return null;
+                    return Response.err(problem.toString());
                 }
 
-                // Check if type is in use (simplified check)
-                // Note: Ghidra will prevent deletion if type is in use during remove operation
-
-                boolean deleted = dtm.remove(dataType);
-                if (deleted) {
-                    result.append("Data type '").append(typeName).append("' deleted successfully");
-                    success.set(true);
-                } else {
-                    result.append("Failed to delete data type '").append(typeName)
-                            .append("' (it may be in use)");
+                if (!force) {
+                    String use = findDataTypeUse(program, dataType);
+                    if (use != null) {
+                        return Response.err("Type is in use: " + use
+                            + ". Pass force=true to delete anyway.");
+                    }
                 }
-                return null;
+                if (!dtm.remove(dataType)) {
+                    return Response.err("Failed to delete data type '" + typeName + "'");
+                }
+                if (dtm.contains(dataType)) {
+                    throw new IllegalStateException("Ghidra retained data type '" + typeName + "'");
+                }
+                return Response.text("Data type '" + typeName + "' deleted successfully");
             });
         } catch (Exception e) {
-            result.append("Error deleting data type: ").append(e.getMessage());
+            return Response.err("Error deleting data type: " + e.getMessage());
+        }
+    }
+
+    private static String findDataTypeUse(Program program, DataType dataType) {
+        for (DataType parent : dataType.getParents()) {
+            if (!dataType.equals(parent)) {
+                return parent.getPathName();
+            }
         }
 
-        return success.get() ? Response.text(result.toString()) : Response.err(result.toString());
+        for (Data data : program.getListing().getDefinedData(true)) {
+            if (dataType.equals(data.getDataType())) {
+                return "defined data at " + data.getAddress();
+            }
+        }
+        FunctionManager functions = program.getFunctionManager();
+        for (FunctionIterator iterator : List.of(
+                functions.getFunctions(true), functions.getExternalFunctions())) {
+            for (Function function : iterator) {
+                if (dataType.equals(function.getReturnType())
+                        || Arrays.stream(function.getAllVariables())
+                            .anyMatch(variable -> dataType.equals(variable.getDataType()))) {
+                    return "function " + function.getName(true) + " at " + function.getEntryPoint();
+                }
+            }
+        }
+        for (SymbolIterator symbols = program.getSymbolTable().getExternalSymbols();
+                symbols.hasNext();) {
+            Symbol symbol = symbols.next();
+            ExternalLocation location = program.getExternalManager().getExternalLocation(symbol);
+            if (location != null && dataType.equals(location.getDataType())) {
+                return "external data " + symbol.getName(true);
+            }
+        }
+        return null;
     }
 
     /**
@@ -1284,10 +1319,13 @@ public class DataTypeService {
     /**
      * Remove a field from an existing structure
      */
-    @McpTool(path = "/remove_struct_field", method = "POST", description = "Remove a field from a structure")
+    @McpTool(path = "/remove_struct_field", method = "POST",
+        description = "Remove a structure field, preserving offsets by default; packed structures repack")
     public Response removeStructField(
             @Param(value = "struct_name", source = ParamSource.BODY) String structName,
             @Param(value = "field_name", source = ParamSource.BODY) String fieldName,
+            @Param(value = "shrink", source = ParamSource.BODY, defaultValue = "false",
+                description = "Delete the field's bytes and shift later fields") boolean shrink,
             @Param(value = "program", description = "Target program name", defaultValue = "") String programName) {
         ServiceUtils.ProgramOrError pe = ServiceUtils.getProgramOrError(programProvider, programName);
         if (pe.hasError()) return pe.error();
@@ -1330,7 +1368,11 @@ public class DataTypeService {
                     return null;
                 }
 
-                struct.delete(targetOrdinal);
+                if (shrink) {
+                    struct.delete(targetOrdinal);
+                } else {
+                    struct.clearComponent(targetOrdinal);
+                }
                 result.append("Successfully removed field '").append(fieldName).append("' from structure '").append(structName).append("'");
                 success.set(true);
                 return null;

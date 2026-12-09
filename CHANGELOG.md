@@ -7,6 +7,9 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- `delete_data_type` refuses types with dependent types or program uses unless `force=true`. Use a category-qualified path for ambiguous names.
+- `remove_struct_field` leaves undefined bytes in unpacked structures by default, preserving size and later field offsets. Pass `shrink=true` to remove those bytes. Packed structures repack.
+
 ## 0.122.0
 
 - Breakpoint edits interrupt a running target and report whether it was resumed. Set `resume_after_interrupt=true` to resume after a successful edit.
