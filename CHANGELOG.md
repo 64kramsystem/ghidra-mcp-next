@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+## 0.124.0
+
 - `export_data_objects` and `export_program_snapshot` accept `overwrite=true` to replace existing destinations. Export tools describe existing-destination behavior and use a consistent refusal message.
 - `export_full_listing` omits the symbol index unless `include_symbol_index=true`.
 - The bridge rejects undeclared tool arguments and publishes schemas that disallow additional properties.
