@@ -8,7 +8,7 @@ from mcp.types import CallToolResult
 
 from . import dispatch, state
 from .schema import TYPE_MAP
-from .server import mcp
+from .server import mcp, unknown_arguments
 
 
 def _default(value, kind: str | None):
@@ -51,6 +51,9 @@ def build_handler(definition: dict):
     parameters.sort(key=lambda item: item.default is not inspect.Parameter.empty)
 
     def handler(**kwargs):
+        error = unknown_arguments(kwargs, properties)
+        if error:
+            return dispatch.error_result(json.dumps({"error": error}))
         values = {}
         for key, value in kwargs.items():
             if value is None:

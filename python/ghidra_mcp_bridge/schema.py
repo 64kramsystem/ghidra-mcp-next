@@ -67,6 +67,7 @@ def parse(raw: dict) -> list[dict]:
                 "description": item.get("description", ""),
                 "input_schema": {
                     "type": "object",
+                    "additionalProperties": False,
                     "properties": properties,
                     "required": required,
                 },

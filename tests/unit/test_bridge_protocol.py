@@ -10,6 +10,7 @@ from ghidra_mcp_bridge import (
     config,
     connection,
     registry,
+    schema,
     static_tools,
     transport,
 )
@@ -224,5 +225,59 @@ def test_disconnected_dynamic_and_management_failures_signal_errors(monkeypatch)
 
     try:
         asyncio.run(run())
+    finally:
+        registry.clear()
+
+
+def test_unknown_arguments_are_rejected_before_static_or_dynamic_execution(monkeypatch, tmp_path):
+    output = tmp_path / "output.json"
+    calls = []
+    monkeypatch.setattr(static_tools.discovery, "discover_instances", lambda: calls.append("static"))
+
+    def request(socket, method, endpoint, **kwargs):
+        calls.append((method, endpoint, kwargs))
+        return "{}", 200
+
+    monkeypatch.setattr(transport, "request", request)
+    definition = schema.parse({"tools": [{
+        "path": "/export_data_objects", "method": "POST", "params": [
+            {"name": "output_path", "type": "string", "required": True},
+            {"name": "overwrite", "type": "boolean", "default": False},
+        ],
+    }]})[0]
+    registry.clear()
+    registry.publish(registry.build_tools([definition]))
+    registry.state.connection.dynamic_names = {"export_data_objects"}
+    registry.state.connection.socket = "/tmp/test.sock"
+
+    async def run():
+        async with Client(registry.mcp, mode="2026-07-28") as client:
+            listing = await client.list_tools()
+            assert all(tool.input_schema["additionalProperties"] is False for tool in listing.tools)
+            for name, arguments, expected in [
+                ("list_instances", {"bogus": 1}, "unknown argument(s): bogus; accepted: "),
+                ("export_data_objects", {"output_path": str(output), "bogus": 1},
+                 "unknown argument(s): bogus; accepted: output_path, overwrite"),
+            ]:
+                result = await client.call_tool(name, arguments)
+                assert result.is_error
+                assert json.loads(result.content[0].text)["error"] == expected
+            assert calls == []
+            assert not output.exists()
+            result = await client.call_tool(
+                "export_data_objects", {"output_path": str(output), "overwrite": True}
+            )
+            assert not result.is_error
+            assert calls[0][2]["body"] == {"output_path": str(output), "overwrite": True}
+
+    try:
+        asyncio.run(run())
+        direct = registry.build_handler(definition)(output_path=str(output), bogus=1)
+        assert direct.is_error
+        assert json.loads(direct.content[0].text)["error"] == (
+            "unknown argument(s): bogus; accepted: output_path, overwrite"
+        )
+        assert not output.exists()
+        assert len(calls) == 1
     finally:
         registry.clear()
