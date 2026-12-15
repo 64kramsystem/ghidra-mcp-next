@@ -27,7 +27,7 @@ public final class AnnotationService {
         this.security = security;
     }
 
-    @McpTool(path = "/export_annotations", method = "POST", description = "Export a deterministic annotation snapshot; replacement rejects annotation loss unless allowed.")
+    @McpTool(path = "/export_annotations", method = "POST", description = "Export a deterministic annotation snapshot. Existing destinations are refused unless overwrite=true; replacement rejects annotation loss unless allowed.")
     public Response exportAnnotations(
             @Param(value = "output_path", source = ParamSource.BODY) String outputPath,
             @Param(value = "overwrite", source = ParamSource.BODY, defaultValue = "false") boolean overwrite,
@@ -40,7 +40,7 @@ public final class AnnotationService {
             Path path = path(outputPath);
             if (!Files.isDirectory(path.getParent())) throw new IllegalArgumentException("destination parent is not a directory");
             boolean replacing = Files.exists(path);
-            if (replacing && !overwrite) throw new IllegalArgumentException("destination already exists");
+            if (replacing && !overwrite) throw new IllegalArgumentException(ExportService.destinationExistsMessage(path));
             long version = pe.program().getModificationNumber();
             JsonObject snapshot = collect(pe.program());
             JsonArray losses = new JsonArray();
@@ -56,6 +56,8 @@ public final class AnnotationService {
             if (version != pe.program().getModificationNumber()) throw new IllegalStateException("program changed during export");
             ExportService.publish(temp, path, replacing);
             return Response.ok(JsonHelper.mapOf("output_path", path.toString(), "loss_count", losses.size(), "losses", losses));
+        } catch (FileAlreadyExistsException e) {
+            return Response.err(ExportService.destinationExistsMessage(path(outputPath)));
         } catch (Exception e) {
             return Response.err(message(e));
         } finally {

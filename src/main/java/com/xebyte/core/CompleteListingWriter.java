@@ -134,7 +134,7 @@ final class CompleteListingWriter {
     }
 
     /** Renders every range of {@code selection}, in address order. */
-    void write(PrintWriter destination, AddressSetView selection) {
+    void write(PrintWriter destination, AddressSetView selection, boolean includeSymbolIndex) {
         WidthLimitedWriter out = new WidthLimitedWriter(destination, columnWidth);
         AddressSet rendered = snapped(selection);
         writeHeader(out, selection);
@@ -142,7 +142,7 @@ final class CompleteListingWriter {
         for (AddressRange range : rendered) {
             writeRange(out, range.getMinAddress(), range.getMaxAddress());
         }
-        writeSymbolIndex(out, selection);
+        if (includeSymbolIndex) writeSymbolIndex(out, selection);
         out.flush();
         wrappedContinuationLines = out.wrappedContinuationLines();
         wordWrapContinuationLines = out.wordWrapContinuationLines();

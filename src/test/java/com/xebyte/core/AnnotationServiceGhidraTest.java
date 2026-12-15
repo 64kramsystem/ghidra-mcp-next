@@ -136,6 +136,9 @@ public class AnnotationServiceGhidraTest {
         Path snapshot = directory.resolve("snapshot.json");
         ok(service(source).exportAnnotations(snapshot.toString(), false, false, ""));
         String original = Files.readString(snapshot);
+        assertEquals(new Response.Err("destination already exists; set overwrite=true to replace it: "
+            + snapshot), service(source).exportAnnotations(snapshot.toString(), false, false, ""));
+        assertEquals(original, Files.readString(snapshot));
         tx = program.startTransaction("move comment");
         try {
             program.getListing().setComment(source.addr("0x1000"), CommentType.EOL, null);
@@ -145,6 +148,7 @@ public class AnnotationServiceGhidraTest {
         error(service(source).exportAnnotations(snapshot.toString(), true, false, ""));
         assertEquals(original, Files.readString(snapshot));
         ok(service(source).exportAnnotations(snapshot.toString(), true, true, ""));
+        assertNotEquals(original, Files.readString(snapshot));
     }
     @Test
     public void conflictingDataRejectsWholeImport() throws Exception {

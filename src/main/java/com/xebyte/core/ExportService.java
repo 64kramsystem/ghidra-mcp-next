@@ -39,13 +39,15 @@ public final class ExportService {
      */
     static final class CompleteListingRunner {
         private final int columnWidth;
+        private final boolean includeSymbolIndex;
         private final ThreadLocal<String> lastDiagnostic =
             ThreadLocal.withInitial(() -> "");
         private final ThreadLocal<Map<String, Object>> lastReport =
             ThreadLocal.withInitial(Map::of);
 
-        CompleteListingRunner(int columnWidth) {
+        CompleteListingRunner(int columnWidth, boolean includeSymbolIndex) {
             this.columnWidth = columnWidth;
+            this.includeSymbolIndex = includeSymbolIndex;
         }
 
         public boolean export(File file, DomainObject object, AddressSetView selection,
@@ -64,7 +66,7 @@ public final class ExportService {
                 new CompleteListingWriter(program, columnWidth);
             try (PrintWriter out = new PrintWriter(
                     Files.newBufferedWriter(file.toPath()))) {
-                writer.write(out, selection);
+                writer.write(out, selection, includeSymbolIndex);
                 out.flush();
                 // PrintWriter swallows IOExceptions. Without this a failed write publishes a
                 // truncated file while every completeness counter still agrees.
@@ -135,7 +137,8 @@ public final class ExportService {
             + "everything it collected. The response reports numeric address operands and "
             + "emitted pointer values targeting named symbols. Comment bodies and references "
             + "are checked against the written file, and a program edit landing mid-export "
-            + "fails it too.")
+            + "fails it too. Existing destinations are refused unless overwrite=true. "
+            + "The symbol index is omitted unless include_symbol_index=true.")
     public Response exportFullListing(
             @Param(value = "output_path", source = ParamSource.BODY,
                 description = "Destination filesystem path") String outputPath,
@@ -147,6 +150,9 @@ public final class ExportService {
                 defaultValue = "false",
                 description = "Replace an existing destination after successful export")
                 boolean overwrite,
+            @Param(value = "include_symbol_index", source = ParamSource.BODY,
+                defaultValue = "false", description = "Include the symbol index footer")
+                boolean includeSymbolIndex,
             @Param(value = "column_width", source = ParamSource.BODY,
                 description = "Required hard line-width limit (" + MIN_COLUMN_WIDTH + ".."
                     + MAX_COLUMN_WIDTH + "). Wrapping preserves all content.",
@@ -160,18 +166,21 @@ public final class ExportService {
             return Response.err("column_width must be between " + MIN_COLUMN_WIDTH
                 + " and " + MAX_COLUMN_WIDTH);
         }
-        return export(new CompleteListingRunner(columnWidth), programName, outputPath,
+        return export(new CompleteListingRunner(columnWidth, includeSymbolIndex), programName, outputPath,
             normalizeOptional(start), normalizeOptional(end), overwrite);
     }
 
     @McpTool(path = "/export_data_objects", method = "POST",
-        description = "Export the complete data-object inventory as JSON, failing if the destination "
-            + "already exists. The inventory includes defined data, undefined memory gaps, "
+        description = "Export the complete data-object inventory as JSON. Existing destinations "
+            + "are refused unless overwrite=true. The inventory includes defined data, undefined memory gaps, "
             + "labels, comments, opaque markers and recorded references.")
     public Response exportDataObjects(
             @Param(value = "output_path", source = ParamSource.BODY,
-                description = "Choose a destination path that does not already exist.")
+                description = "Destination filesystem path")
                 String outputPath,
+            @Param(value = "overwrite", source = ParamSource.BODY, defaultValue = "false",
+                description = "Replace an existing destination after successful export")
+                boolean overwrite,
             @Param(value = "program", defaultValue = "",
                 description = "Target program name (omit to use the active program)")
                 String programName) {
@@ -191,6 +200,9 @@ public final class ExportService {
         if (parent == null || !Files.isDirectory(parent)) {
             return Response.err("destination parent is not a directory: " + parent);
         }
+        if (Files.exists(destination) && !overwrite) {
+            return Response.err(destinationExistsMessage(destination));
+        }
         Path temporary = siblingTemporaryPath(destination);
         try {
             long modification = program.getModificationNumber();
@@ -205,11 +217,11 @@ public final class ExportService {
             result.addProperty("program", program.getName());
             result.addProperty("output_path", destination.toString());
             result.addProperty("bytes_written", Files.size(temporary));
-            publish(temporary, destination, false);
+            publish(temporary, destination, overwrite);
             return new Response.Ok(result);
         }
         catch (FileAlreadyExistsException e) {
-            return Response.err("destination already exists: " + destination);
+            return Response.err(destinationExistsMessage(destination));
         }
         catch (Exception e) {
             return Response.err(e.getMessage() != null ? e.getMessage() : e.toString());
@@ -226,10 +238,14 @@ public final class ExportService {
 
     @McpTool(path = "/export_program_snapshot", method = "POST",
         description = "Export program memory blocks and bytes, symbols, references, instructions, "
-            + "instruction comments and opaque markers as JSON.")
+            + "instruction comments and opaque markers as JSON. Existing destinations are refused "
+            + "unless overwrite=true.")
     public Response exportProgramSnapshot(
             @Param(value = "output_path", source = ParamSource.BODY,
-                description = "New destination filesystem path") String outputPath,
+                description = "Destination filesystem path") String outputPath,
+            @Param(value = "overwrite", source = ParamSource.BODY, defaultValue = "false",
+                description = "Replace an existing destination after successful export")
+                boolean overwrite,
             @Param(value = "program", defaultValue = "",
                 description = "Target program name (omit to use the active program)")
                 String programName) {
@@ -249,6 +265,9 @@ public final class ExportService {
         if (parent == null || !Files.isDirectory(parent)) {
             return Response.err("destination parent is not a directory: " + parent);
         }
+        if (Files.exists(destination) && !overwrite) {
+            return Response.err(destinationExistsMessage(destination));
+        }
         Path temporary = siblingTemporaryPath(destination);
         try {
             long modification = program.getModificationNumber();
@@ -264,11 +283,11 @@ public final class ExportService {
             for (String section : new String[] {"blocks", "symbols", "references", "instructions", "opaque"}) {
                 result.addProperty(section, snapshot.getAsJsonArray(section).size());
             }
-            publish(temporary, destination, false);
+            publish(temporary, destination, overwrite);
             return new Response.Ok(result);
         }
         catch (FileAlreadyExistsException e) {
-            return Response.err("destination already exists: " + destination);
+            return Response.err(destinationExistsMessage(destination));
         }
         catch (Exception e) {
             return Response.err(e.getMessage() != null ? e.getMessage() : e.toString());
@@ -343,8 +362,7 @@ public final class ExportService {
             return Response.err("destination parent is not a directory: " + parent);
         }
         if (Files.exists(destination) && !overwrite) {
-            return Response.err("destination already exists; set overwrite=true to replace it: "
-                + destination);
+            return Response.err(destinationExistsMessage(destination));
         }
 
         Path temporary = siblingTemporaryPath(destination);
@@ -368,8 +386,7 @@ public final class ExportService {
             return result;
         }
         catch (FileAlreadyExistsException e) {
-            return Response.err("destination already exists; set overwrite=true to replace it: "
-                + destination);
+            return Response.err(destinationExistsMessage(destination));
         }
         catch (IOException | RuntimeException e) {
             String message = e.getMessage() != null ? e.getMessage() : e.toString();
@@ -394,6 +411,10 @@ public final class ExportService {
     private static String usefulParseError(String requested) {
         String detail = ServiceUtils.getLastParseError();
         return detail != null && !detail.isBlank() ? detail : requested;
+    }
+
+    static String destinationExistsMessage(Path destination) {
+        return "destination already exists; set overwrite=true to replace it: " + destination;
     }
 
     static Path siblingTemporaryPath(Path destination) {

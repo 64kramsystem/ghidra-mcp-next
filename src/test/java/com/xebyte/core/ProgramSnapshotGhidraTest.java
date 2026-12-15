@@ -58,7 +58,7 @@ public class ProgramSnapshotGhidraTest {
         when(security.resolveWithinFileRoot(anyString())).thenAnswer(i -> Path.of(i.getArgument(0, String.class)));
         var service = new ExportService(provider, security);
         Path output = temp.getRoot().toPath().resolve("snapshot.json");
-        Response response = service.exportProgramSnapshot(output.toString(), "");
+        Response response = service.exportProgramSnapshot(output.toString(), false, "");
         assertTrue(response.toJson(), response instanceof Response.Ok);
         var result = (com.google.gson.JsonObject) ((Response.Ok) response).data();
         assertEquals(output.toString(), result.get("output_path").getAsString());
@@ -69,7 +69,12 @@ public class ProgramSnapshotGhidraTest {
         assertEquals(1, result.get("opaque").getAsInt());
         String actual = Files.readString(output);
         assertEquals(JsonParser.parseString(Files.readString(Path.of("src/test/resources/snapshot/expected.json"))), JsonParser.parseString(actual));
-        assertFalse(service.exportProgramSnapshot(output.toString(), "") instanceof Response.Ok);
+        Response refusal = service.exportProgramSnapshot(output.toString(), false, "");
+        assertEquals(new Response.Err("destination already exists; set overwrite=true to replace it: "
+            + output), refusal);
+        assertEquals(actual, Files.readString(output));
+        Files.writeString(output, "stale");
+        assertTrue(service.exportProgramSnapshot(output.toString(), true, "") instanceof Response.Ok);
         assertEquals(actual, Files.readString(output));
         try (var paths = Files.list(temp.getRoot().toPath())) { assertEquals(1, paths.count()); }
     }
@@ -99,7 +104,7 @@ public class ProgramSnapshotGhidraTest {
         Path output = temp.getRoot().toPath().resolve("snapshot.json");
 
         Response response = new ExportService(provider, security)
-            .exportProgramSnapshot(output.toString(), "");
+            .exportProgramSnapshot(output.toString(), false, "");
 
         assertFalse(response instanceof Response.Ok);
         assertTrue(response.toJson(), response.toJson().contains("changed during export"));

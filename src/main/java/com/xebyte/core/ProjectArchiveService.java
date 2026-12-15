@@ -76,7 +76,7 @@ public final class ProjectArchiveService {
     }
 
     @McpTool(path = "/export_project_archive", method = "POST",
-        description = "Save and export the active Ghidra project as a native GAR archive")
+        description = "Save and export the active Ghidra project as a native GAR archive, replacing an existing destination")
     public Response exportProjectArchive(
             @Param(value = "output_path", source = ParamSource.BODY,
                 description = "Absolute destination path ending in .gar")

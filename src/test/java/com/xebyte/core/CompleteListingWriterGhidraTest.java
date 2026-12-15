@@ -114,7 +114,7 @@ public class CompleteListingWriterGhidraTest {
         }
         Path destination = temporaryFolder.getRoot().toPath().resolve("inventory.json");
         ExportService service = new ExportService(provider, security);
-        Response response = service.exportDataObjects(destination.toString(), "");
+        Response response = service.exportDataObjects(destination.toString(), false, "");
         assertTrue(response.toJson(), response instanceof Response.Ok);
         String output = Files.readString(destination);
         var report = com.google.gson.JsonParser.parseString(output).getAsJsonObject();
@@ -127,8 +127,26 @@ public class CompleteListingWriterGhidraTest {
         assertTrue(row.getAsJsonArray("labels").toString().contains("interior"));
         assertTrue(row.getAsJsonArray("comments").toString().contains("inside"));
         assertEquals(2, row.getAsJsonArray("references").size());
-        assertFalse(service.exportDataObjects(destination.toString(), "") instanceof Response.Ok);
+        Response refusal = service.exportDataObjects(destination.toString(), false, "");
+        assertEquals(new Response.Err("destination already exists; set overwrite=true to replace it: "
+            + destination.toRealPath()), refusal);
         assertEquals(output, Files.readString(destination));
+        Files.writeString(destination, "stale");
+        assertTrue(service.exportDataObjects(destination.toString(), true, "") instanceof Response.Ok);
+        assertEquals(output, Files.readString(destination));
+    }
+
+    @Test
+    public void listingSymbolIndexIsOptIn() throws Exception {
+        Path destination = temporaryFolder.getRoot().toPath().resolve("index.asm");
+        ExportService service = new ExportService(provider, security);
+        assertTrue(service.exportFullListing(destination.toString(), null, null, false, false, 100, "") instanceof Response.Ok);
+        assertFalse(Files.readString(destination).contains("; symbol index"));
+        Response refusal = service.exportFullListing(destination.toString(), null, null, false, true, 100, "");
+        assertEquals(new Response.Err("destination already exists; set overwrite=true to replace it: "
+            + destination.toRealPath()), refusal);
+        assertTrue(service.exportFullListing(destination.toString(), null, null, true, true, 100, "") instanceof Response.Ok);
+        assertTrue(Files.readString(destination).contains("; symbol index"));
     }
 
     /** Mechanism 2: AsciiExporter caps EOL comments at 6 lines per code unit. */
@@ -344,7 +362,7 @@ public class CompleteListingWriterGhidraTest {
         CompleteListingWriter writer = new CompleteListingWriter(program, 100);
         StringBuilder sink = new StringBuilder();
         try (PrintWriter out = new PrintWriter(new CollectingWriter(sink))) {
-            writer.write(out, program.getMemory());
+            writer.write(out, program.getMemory(), false);
         }
         assertNull(writer.shortfall(sink.toString().lines()));
         String missing = writer.shortfall(
@@ -811,7 +829,7 @@ public class CompleteListingWriterGhidraTest {
 
         // 0x1004 begins a 5-byte MOV, so 0x1005 is interior to it.
         Response response = service.exportFullListing(
-            destination.toString(), "0x1005", "0x1007", true, 100, "");
+            destination.toString(), "0x1005", "0x1007", true, false, 100, "");
         assertTrue(response.toJson(), response instanceof Response.Ok);
 
         String listing = Files.readString(destination.toFile().getCanonicalFile().toPath());
@@ -863,7 +881,7 @@ public class CompleteListingWriterGhidraTest {
 
         Path destination = temporaryFolder.getRoot().toPath().resolve("unreferenced.asm");
         Response response = new ExportService(provider, security).exportFullListing(
-            destination.toString(), null, null, true, 100, "");
+            destination.toString(), null, null, true, false, 100, "");
 
         assertTrue(response.toJson(), response instanceof Response.Ok);
         assertTrue(response.toJson(), response.toJson().contains("resolved_data"));
@@ -892,7 +910,7 @@ public class CompleteListingWriterGhidraTest {
 
         Path destination = temporaryFolder.getRoot().toPath().resolve("mismatched.asm");
         Response response = new ExportService(provider, security).exportFullListing(
-            destination.toString(), null, null, true, 100, "");
+            destination.toString(), null, null, true, false, 100, "");
 
         assertTrue(response.toJson(), response instanceof Response.Ok);
         assertTrue(response.toJson(), response.toJson().contains("actual_target"));
@@ -915,7 +933,7 @@ public class CompleteListingWriterGhidraTest {
 
         Path destination = temporaryFolder.getRoot().toPath().resolve("data.asm");
         Response response = new ExportService(provider, security).exportFullListing(
-            destination.toString(), null, null, true, 100, "");
+            destination.toString(), null, null, true, false, 100, "");
 
         assertTrue(response.toJson(), response instanceof Response.Ok);
         assertTrue(response.toJson(), response.toJson().contains("pointed_to_data"));
@@ -933,7 +951,7 @@ public class CompleteListingWriterGhidraTest {
         }
         Path referenced = temporaryFolder.getRoot().toPath().resolve("referenced-data.asm");
         Response referencedResponse = new ExportService(provider, security).exportFullListing(
-            referenced.toString(), null, null, true, 100, "");
+            referenced.toString(), null, null, true, false, 100, "");
 
         assertTrue(referencedResponse.toJson(), referencedResponse instanceof Response.Ok);
         assertTrue(referencedResponse.toJson(), referencedResponse.toJson().contains("\"count\":0"));
@@ -994,7 +1012,7 @@ public class CompleteListingWriterGhidraTest {
         ExportService service = new ExportService(provider, security);
 
         Response response = service.exportFullListing(destination.toString(),
-            "0xfffffffffffffff0", "0xffffffffffffffff", true, 100, "");
+            "0xfffffffffffffff0", "0xffffffffffffffff", true, false, 100, "");
 
         assertTrue(response.toJson(), response instanceof Response.Ok);
         String listing = Files.readString(destination.toFile().getCanonicalFile().toPath());
@@ -1069,7 +1087,7 @@ public class CompleteListingWriterGhidraTest {
         for (String[] range : new String[][] {
             { "0x1001", "0x1003" }, { "0x1080", "0x10bf" } }) {
             ExportService.CompleteListingRunner runner =
-                new ExportService.CompleteListingRunner(100);
+                new ExportService.CompleteListingRunner(100, false);
             boolean exported = runner.export(temporaryFolder.newFile(), spied,
                 new ghidra.program.model.address.AddressSet(
                     builder.addr(range[0]), builder.addr(range[1])), TaskMonitor.DUMMY);
@@ -1088,7 +1106,7 @@ public class CompleteListingWriterGhidraTest {
             directory.setWritable(false));
         try {
             Response response = new ExportService(provider, security).exportFullListing(
-                destination.toString(), null, null, true, 100, "");
+                destination.toString(), null, null, true, false, 100, "");
 
             assertTrue(response.toJson(), response instanceof Response.Err);
             assertFalse("nothing may be published", Files.exists(destination));
@@ -1128,7 +1146,7 @@ public class CompleteListingWriterGhidraTest {
         CompleteListingWriter writer = new CompleteListingWriter(program, 100);
         StringBuilder sink = new StringBuilder();
         try (PrintWriter out = new PrintWriter(new CollectingWriter(sink))) {
-            writer.write(out, program.getMemory());
+            writer.write(out, program.getMemory(), false);
         }
 
         assertNull("a complete artifact must not be reported as short",
@@ -1146,7 +1164,7 @@ public class CompleteListingWriterGhidraTest {
         CompleteListingWriter writer = new CompleteListingWriter(program, 100);
         StringBuilder sink = new StringBuilder();
         try (PrintWriter out = new PrintWriter(new CollectingWriter(sink))) {
-            writer.write(out, program.getMemory());
+            writer.write(out, program.getMemory(), false);
         }
 
         assertNull("a complete artifact must not be reported as short",
@@ -1176,7 +1194,7 @@ public class CompleteListingWriterGhidraTest {
         CompleteListingWriter writer = new CompleteListingWriter(program, 100);
         StringBuilder sink = new StringBuilder();
         try (PrintWriter out = new PrintWriter(new CollectingWriter(sink))) {
-            writer.write(out, program.getMemory());
+            writer.write(out, program.getMemory(), false);
         }
 
         assertNull("a complete artifact must not be reported as short",
@@ -1358,7 +1376,7 @@ public class CompleteListingWriterGhidraTest {
         Path destination = temporaryFolder.getRoot().toPath().resolve(name);
         ExportService service = new ExportService(provider, security);
         Response response = service.exportFullListing(
-            destination.toString(), null, null, true, columnWidth, "");
+            destination.toString(), null, null, true, false, columnWidth, "");
         assertTrue(response.toJson(), response instanceof Response.Ok);
         return destination.toFile().getCanonicalFile().toPath();
     }
