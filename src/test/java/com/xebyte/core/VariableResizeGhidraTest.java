@@ -14,7 +14,7 @@ import ghidra.program.model.pcode.HighSymbol;
 public class VariableResizeGhidraTest {
     @Test
     public void sizeChangingStackLocalPersists() throws Exception {
-        ControlFlowServiceGhidraTest.initializeGhidra();
+        GhidraTestRuntime.initialize();
         ProgramBuilder builder = new ProgramBuilder("stack-local", ProgramBuilder._X64, "gcc", this);
         try {
             var program = builder.getProgram();

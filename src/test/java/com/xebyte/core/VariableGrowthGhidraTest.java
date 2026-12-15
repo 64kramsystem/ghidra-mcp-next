@@ -15,7 +15,7 @@ import org.junit.Test;
 public class VariableGrowthGhidraTest {
     @Test
     public void growingDecompiledStackLocalPersists() throws Exception {
-        ControlFlowServiceGhidraTest.initializeGhidra();
+        GhidraTestRuntime.initialize();
         ProgramBuilder builder = new ProgramBuilder("stack-growth", "x86:LE:32:default", "gcc", this);
         try {
             var program = builder.getProgram();

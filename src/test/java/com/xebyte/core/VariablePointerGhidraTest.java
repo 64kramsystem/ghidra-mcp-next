@@ -14,7 +14,7 @@ import static org.mockito.Mockito.mock;
 public class VariablePointerGhidraTest {
     @Test
     public void opaquePointerTypePersists() throws Exception {
-        ControlFlowServiceGhidraTest.initializeGhidra();
+        GhidraTestRuntime.initialize();
         ProgramBuilder builder = new ProgramBuilder("pointer-readback", ProgramBuilder._X64, "gcc", this);
         try {
             var program = builder.getProgram();
