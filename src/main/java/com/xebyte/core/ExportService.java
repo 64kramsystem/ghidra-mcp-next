@@ -165,11 +165,13 @@ public final class ExportService {
     }
 
     @McpTool(path = "/export_data_objects", method = "POST",
-        description = "Export the complete data-object inventory as JSON, including defined data, "
-            + "undefined memory gaps, labels, comments, opaque markers and recorded references.")
+        description = "Export the complete data-object inventory as JSON, failing if the destination "
+            + "already exists. The inventory includes defined data, undefined memory gaps, "
+            + "labels, comments, opaque markers and recorded references.")
     public Response exportDataObjects(
             @Param(value = "output_path", source = ParamSource.BODY,
-                description = "New destination filesystem path") String outputPath,
+                description = "Choose a destination path that does not already exist.")
+                String outputPath,
             @Param(value = "program", defaultValue = "",
                 description = "Target program name (omit to use the active program)")
                 String programName) {

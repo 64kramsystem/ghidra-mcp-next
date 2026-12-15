@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- Clarify that `export_data_objects` fails if the destination path already exists.
+
 ## 0.123.0
 
 - `delete_data_type` refuses types with dependent types or program uses unless `force=true`. Use a category-qualified path for ambiguous names.
