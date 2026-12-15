@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+## 0.123.1
+
 - Clarify that `export_data_objects` fails if the destination path already exists.
 
 ## 0.123.0
