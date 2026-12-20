@@ -45,6 +45,22 @@ import ghidra.program.model.symbol.SymbolTable;
 public final class ListingRangeService {
 
     private static final int MAX_UNITS_LIMIT = 10_000;
+    private static String programSelector(Program program) {
+        return program.getDomainFile() == null
+            ? program.getName() : program.getDomainFile().getPathname();
+    }
+
+    private static void addBytesRequest(Map<String, Object> unit, Address start,
+            Address end, String programName) {
+        int length = rangeLength(start, end);
+        int requestLength = Math.min(length, AnalysisService.MAX_READ_BYTES);
+        unit.put("bytes_request", Map.of("tool", "inspect_memory_content",
+            "program", programName, "address", address(start), "length", requestLength));
+        if (requestLength < length) {
+            unit.put("bytes_next_start", address(start.add(requestLength)));
+        }
+    }
+
     private static final int MIN_MAX_BYTES = 256;
     private static final int MAX_BYTES_LIMIT = 1_048_576;
     private static final int MAX_INCOMING_LIMIT = 10_000;
@@ -250,7 +266,7 @@ public final class ListingRangeService {
                     units.add(renderUnit(
                         metadata, existing,
                         current, unitEnd, true, null, false, true, compact,
-                        program.getName()));
+                        programSelector(program)));
                     returnedEnd = unitEnd;
                     current = next(unitEnd);
                     break;
@@ -288,7 +304,7 @@ public final class ListingRangeService {
             units.add(renderUnit(
                 metadata, existing,
                 current, unitEnd, initialized, bytes, bytesComplete, false,
-                compact, program.getName()));
+                compact, programSelector(program)));
             returnedEnd = unitEnd;
             current = next(unitEnd);
         }
@@ -315,8 +331,7 @@ public final class ListingRangeService {
         if (compact) {
             response.put("compact", true);
             Map<String, Object> arguments = new LinkedHashMap<>();
-            arguments.put("program", program.getDomainFile() == null
-                ? program.getName() : program.getDomainFile().getPathname());
+            arguments.put("program", programSelector(program));
             arguments.put("start", address(pageStart));
             arguments.put("end", address(returnedEnd));
             arguments.put("max_units", maxUnits);
@@ -351,7 +366,7 @@ public final class ListingRangeService {
         }
         return renderFullUnit(
             metadata, existing, start, end,
-            initialized, bytes, bytesComplete, oversized);
+            initialized, bytes, bytesComplete, oversized, programName);
     }
 
     private static Map<String, Object> renderFullUnit(
@@ -362,7 +377,7 @@ public final class ListingRangeService {
             boolean initialized,
             byte[] bytes,
             boolean bytesComplete,
-            boolean oversized) {
+            boolean oversized, String programName) {
         String kind = existing instanceof Instruction ? "instruction"
             : existing instanceof Data ? "data" : "undefined";
         Map<String, Object> unit = new LinkedHashMap<>();
@@ -373,10 +388,7 @@ public final class ListingRangeService {
         unit.put("bytes", bytes == null ? null : HEX.formatHex(bytes));
         unit.put("bytes_complete", bytesComplete);
         if (oversized) {
-            unit.put("bytes_request", Map.of(
-                "address", address(start),
-                "length", rangeLength(start, end),
-                "tool", "inspect_memory_content"));
+            addBytesRequest(unit, start, end, programName);
         }
 
         if (existing instanceof Instruction instruction) {
@@ -453,12 +465,7 @@ public final class ListingRangeService {
         }
         if (oversized
                 || (bytes != null && bytes.length > COMPACT_INLINE_BYTES)) {
-            Map<String, Object> bytesRequest = new LinkedHashMap<>();
-            bytesRequest.put("tool", "inspect_memory_content");
-            bytesRequest.put("program", programName);
-            bytesRequest.put("address", address(start));
-            bytesRequest.put("length", byteLength);
-            unit.put("bytes_request", bytesRequest);
+            addBytesRequest(unit, start, end, programName);
             if (oversized) {
                 unit.put("byte_length", byteLength);
             }

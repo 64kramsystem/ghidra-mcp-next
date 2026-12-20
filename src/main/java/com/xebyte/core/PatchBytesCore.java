@@ -442,13 +442,13 @@ final class PatchBytesCore {
         try {
             BigInteger offset = new BigInteger(value, 16);
             BigInteger max = unsignedOffset(
-                space.getMaxAddress().getOffset(), space.getSize());
+                space.getMaxAddress().getAddressableWordOffset(), space.getSize());
             if (offset.compareTo(max) > 0) {
                 throw new IllegalArgumentException(
                     "address offset is outside address space "
                         + space.getName() + ": " + text);
             }
-            return space.getAddress(offset.longValue());
+            return space.getAddress(offset.longValue(), true);
         }
         catch (RuntimeException error) {
             if (error instanceof IllegalArgumentException

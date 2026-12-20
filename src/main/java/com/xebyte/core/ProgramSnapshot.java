@@ -41,6 +41,9 @@ final class ProgramSnapshot {
             row.addProperty("type", symbol.getSymbolType().toString());
             row.addProperty("source", symbol.getSource().toString());
             row.addProperty("primary", symbol.isPrimary());
+            if (symbol.isExternalEntryPoint()) {
+                row.addProperty("external_entry_point", true);
+            }
             symbols.add(row);
         }
         report.add("symbols", symbols);

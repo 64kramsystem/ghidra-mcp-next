@@ -317,17 +317,6 @@ public final class ServiceUtils {
         return printableRatio >= 0.80;
     }
 
-    /**
-     * Check if a Data item represents string data based on its type name.
-     */
-    public static boolean isStringData(Data data) {
-        if (data == null) return false;
-
-        DataType dt = data.getDataType();
-        String typeName = dt.getName().toLowerCase();
-        return typeName.contains("string") || typeName.contains("char") || typeName.equals("unicode");
-    }
-
     // ========================================================================
     // Function Utilities
     // ========================================================================
@@ -421,6 +410,7 @@ public final class ServiceUtils {
      * Get a function at the given address, falling back to the function containing the address.
      */
     public static Function getFunctionForAddress(Program program, Address addr) {
+        if (addr == null) return null;
         Function func = program.getFunctionManager().getFunctionAt(addr);
         if (func == null) {
             func = program.getFunctionManager().getFunctionContaining(addr);
@@ -449,10 +439,16 @@ public final class ServiceUtils {
         // doesn't leave a misleading error on the thread-local if name lookup also fails.
         lastParseError.remove();
 
+        return resolveFunctionByName(program, functionRef);
+    }
+
+    static Function resolveFunctionByName(Program program, String name) {
+        if (name == null || name.isBlank()) return null;
+
         // Try as exact function name via symbol table
         FunctionManager funcManager = program.getFunctionManager();
         SymbolTable symbolTable = program.getSymbolTable();
-        SymbolIterator symbols = symbolTable.getSymbols(functionRef);
+        SymbolIterator symbols = symbolTable.getSymbols(name.strip());
         while (symbols.hasNext()) {
             Symbol symbol = symbols.next();
             if (symbol.getSymbolType() == SymbolType.FUNCTION) {
@@ -968,18 +964,17 @@ public final class ServiceUtils {
             case "uint8_t":
             case "uint8":      return ByteDataType.dataType;
             case "int16_t":
-            case "int16":      return ShortDataType.dataType;
+            case "int16":      return SignedWordDataType.dataType;
             case "uint16_t":
-            case "uint16":     return UnsignedShortDataType.dataType;
+            case "uint16":     return WordDataType.dataType;
             case "int32_t":
-            case "int32":      return IntegerDataType.dataType;
+            case "int32":      return SignedDWordDataType.dataType;
             case "uint32_t":
-            case "uint32":     return UnsignedIntegerDataType.dataType;
+            case "uint32":     return DWordDataType.dataType;
             case "int64_t":
-            case "int64":      return LongLongDataType.dataType;
+            case "int64":      return SignedQWordDataType.dataType;
             case "uint64_t":
-            case "uint64":     return UnsignedLongLongDataType.dataType;
-            case "size_t":     return UnsignedIntegerDataType.dataType;
+            case "uint64":     return QWordDataType.dataType;
             case "unsigned int": return UnsignedIntegerDataType.dataType;
             case "unsigned short": return UnsignedShortDataType.dataType;
             case "unsigned long": return UnsignedLongDataType.dataType;
@@ -1027,7 +1022,10 @@ public final class ServiceUtils {
             if (!matches.isEmpty()) {
                 return matches.getFirst();
             }
-            DataType wellKnown = resolveWellKnownType(name);
+            DataType wellKnown = name.equalsIgnoreCase("size_t")
+                ? AbstractUnsignedIntegerDataType.getUnsignedDataType(
+                    dtm.getDataOrganization().getPointerSize(), dtm)
+                : resolveWellKnownType(name);
             if (wellKnown != null) {
                 return bindBuiltInDataType(dtm, name, wellKnown, false);
             }
@@ -1072,6 +1070,7 @@ public final class ServiceUtils {
                 return new PointerDataType(dtm.getDataType("/void"), dtm);
             }
             type = searchByNameInAllCategories(dtm, base);
+            return type == null ? null : new PointerDataType(type, dtm);
         } else {
             return null;
         }

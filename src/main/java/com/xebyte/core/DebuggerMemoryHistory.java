@@ -8,9 +8,12 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import ghidra.program.model.address.AddressRange;
+import ghidra.program.model.address.AddressRangeImpl;
+import ghidra.program.model.address.AddressSet;
 import ghidra.trace.model.Lifespan;
 import ghidra.trace.model.TraceAddressSnapRange;
 import ghidra.trace.model.memory.TraceMemoryManager;
+import ghidra.trace.model.memory.TraceMemoryState;
 import ghidra.util.task.TimeoutTaskMonitor;
 
 final class DebuggerMemoryHistory {
@@ -43,6 +46,17 @@ final class DebuggerMemoryHistory {
                     // Derive the actual last byte before enforcing our range contract.
                     .filter(hit -> range.contains(hit.getX1()) &&
                             range.contains(hit.getX1().add(bytes.length - 1L)))
+                    .filter(hit -> {
+                        var matchedRange = new AddressRangeImpl(hit.getX1(), hit.getX1().add(bytes.length - 1L));
+                        var missing = new AddressSet(matchedRange);
+                        for (var entry : memory.getMostRecentStates(Math.max(span.min(), hit.getY1()),
+                                matchedRange)) {
+                            if (entry.getValue() == TraceMemoryState.KNOWN) {
+                                missing.delete(entry.getKey().getRange());
+                            }
+                        }
+                        return missing.isEmpty();
+                    })
                     .sorted(Comparator.comparing(TraceAddressSnapRange::getX1)
                             .thenComparingLong(TraceAddressSnapRange::getY1))
                     .toList();

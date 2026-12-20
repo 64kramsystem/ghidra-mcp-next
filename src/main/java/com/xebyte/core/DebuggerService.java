@@ -2022,12 +2022,11 @@ public class DebuggerService {
             StringBuilder hexStr = new StringBuilder();
             for (byte b : data) hexStr.append(String.format("%02x", b & 0xFF));
 
-            // Format as DWORDs (little-endian)
+            var words = java.nio.ByteBuffer.wrap(data).order(ctx.platform.getLanguage().isBigEndian()
+                    ? java.nio.ByteOrder.BIG_ENDIAN : java.nio.ByteOrder.LITTLE_ENDIAN);
             List<String> dwords = new ArrayList<>();
-            for (int i = 0; i + 3 < data.length; i += 4) {
-                long val = (data[i] & 0xFFL) | ((data[i + 1] & 0xFFL) << 8)
-                        | ((data[i + 2] & 0xFFL) << 16) | ((data[i + 3] & 0xFFL) << 24);
-                dwords.add(String.format("0x%08X", val));
+            while (words.remaining() >= Integer.BYTES) {
+                dwords.add(String.format("0x%08X", words.getInt()));
             }
 
             Map<String, Object> result = new LinkedHashMap<>();

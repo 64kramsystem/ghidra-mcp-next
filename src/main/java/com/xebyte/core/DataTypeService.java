@@ -122,10 +122,11 @@ public class DataTypeService {
         if (structName == null || structName.isEmpty()) return Response.err("Struct name is required");
 
         DataTypeManager dtm = program.getDataTypeManager();
-        DataType dataType = ServiceUtils.findDataTypeByNameInAllCategories(dtm, structName);
+        StringBuilder error = new StringBuilder();
+        DataType dataType = resolveExactDataType(dtm, structName, error);
 
         if (dataType == null) {
-            return Response.err("Structure not found: " + structName);
+            return Response.err(error.toString());
         }
 
         if (!(dataType instanceof Structure)) {
@@ -237,11 +238,15 @@ public class DataTypeService {
             DataTypeManager dtm = program.getDataTypeManager();
 
             // Pre-resolve all field types before entering the transaction
+            Set<String> fieldNames = new HashSet<>();
             Map<FieldDefinition, DataType> resolvedTypes = new java.util.LinkedHashMap<>();
             for (FieldDefinition field : fields) {
                 DataType fieldType = ServiceUtils.resolveDataType(dtm, field.type);
                 if (fieldType == null) {
                     return Response.err("Unknown field type: " + field.type);
+                }
+                if (!fieldNames.add(field.name)) {
+                    return Response.err("Duplicate field name: " + field.name);
                 }
                 resolvedTypes.put(field, fieldType);
             }
@@ -276,6 +281,9 @@ public class DataTypeService {
                         DataType fieldType = entry.getValue();
 
                         if (field.offset >= 0 && hasOffsetsFinal) {
+                            if (overlapsDefinedField(struct, field.offset, fieldType.getLength())) {
+                                throw new IllegalArgumentException("Overlapping field: " + field.name);
+                            }
                             // Place field at explicit offset
                             struct.replaceAtOffset(field.offset, fieldType,
                                 fieldType.getLength(), field.name, "");
@@ -541,7 +549,10 @@ public class DataTypeService {
                 ArrayDataType arrayType = new ArrayDataType(baseDataType, length, baseDataType.getLength());
 
                 if (name != null && !name.isEmpty()) {
-                    arrayType.setName(name);
+                    if (!name.equals(arrayType.getName())) {
+                        result.append("Custom array names require a typedef");
+                        return null;
+                    }
                 }
 
                 if (dtm.getDataType(arrayType.getPathName()) != null) {
@@ -601,7 +612,10 @@ public class DataTypeService {
                 PointerDataType pointerType = new PointerDataType(baseDataType);
 
                 if (name != null && !name.isEmpty()) {
-                    pointerType.setName(name);
+                    if (!name.equals(pointerType.getName())) {
+                        result.append("Custom pointer names require a typedef");
+                        return null;
+                    }
                 }
 
                 if (dtm.getDataType(pointerType.getPathName()) != null) {
@@ -904,6 +918,10 @@ public class DataTypeService {
                     return null;
                 }
 
+                if (dataType instanceof Array || dataType instanceof Pointer) {
+                    result.append("Array and pointer names are derived from their element or target type");
+                    return null;
+                }
                 String renamed = dataType.getPathName();
                 try {
                     dataType.setName(newName);
@@ -1079,7 +1097,9 @@ public class DataTypeService {
                         result.append("New data type not found: ").append(newType);
                         return null;
                     }
-                    struct.replace(targetComponent.getOrdinal(), newDataType, newDataType.getLength());
+                    targetComponent = struct.replace(targetComponent.getOrdinal(), newDataType,
+                            newDataType.getLength(), targetComponent.getFieldName(),
+                            targetComponent.getComment());
                 }
 
                 // If new name is specified, pass it unchanged to Ghidra.
@@ -1142,6 +1162,10 @@ public class DataTypeService {
 
                 Structure struct = (Structure) dataType;
                 oldLenOut[0] = struct.getLength();
+                if (struct.isPackingEnabled() && newSize != oldLenOut[0]) {
+                    result.append("Cannot explicitly resize a packed structure");
+                    return null;
+                }
                 String clipError = validateStructResize(struct, newSize, force);
                 if (clipError != null) {
                     result.append(clipError);
@@ -1177,11 +1201,21 @@ public class DataTypeService {
     }
 
 
-    /** Highest byte offset covered by any defined component (0 if empty). */
+    private static boolean overlapsDefinedField(Structure struct, int offset, int length) {
+        long end = (long) offset + length;
+        for (DataTypeComponent component : struct.getDefinedComponents()) {
+            if (offset <= component.getEndOffset() && component.getOffset() < end) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Exclusive byte extent of the defined components. */
     static int structDefinedByteExtent(Structure struct) {
         int max = 0;
         for (DataTypeComponent component : struct.getDefinedComponents()) {
-            max = Math.max(max, component.getEndOffset());
+            max = Math.max(max, component.getOffset() + component.getLength());
         }
         return max;
     }
@@ -1257,6 +1291,10 @@ public class DataTypeService {
                 }
 
                 if (offset >= 0) {
+                    if (overlapsDefinedField(struct, offset, newFieldType.getLength())) {
+                        result.append("New field overlaps a defined field");
+                        return null;
+                    }
                     // Overlay at specific offset (replace undefined padding, do NOT shift fields)
                     if (offset < struct.getLength()) {
                         struct.replaceAtOffset(offset, newFieldType, newFieldType.getLength(), finalFieldName, null);
@@ -1407,7 +1445,17 @@ public class DataTypeService {
                     throw new IllegalArgumentException(
                         "enum value " + entry.getKey() + " must be an integer");
                 }
-                value = number.longValue();
+                try {
+                    var integer = new java.math.BigDecimal(number.toString()).toBigIntegerExact();
+                    if (integer.compareTo(java.math.BigInteger.valueOf(Long.MIN_VALUE)) < 0
+                            || integer.bitLength() > 64) {
+                        throw new ArithmeticException();
+                    }
+                    value = integer.longValue();
+                } catch (ArithmeticException e) {
+                    throw new IllegalArgumentException("Invalid integer or out-of-range enum value: "
+                            + entry.getKey());
+                }
             } else if (raw instanceof String text) {
                 String trimmed = text.trim();
                 value = trimmed.startsWith("0x") || trimmed.startsWith("0X")

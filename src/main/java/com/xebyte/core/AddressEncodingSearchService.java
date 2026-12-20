@@ -132,7 +132,7 @@ public final class AddressEncodingSearchService {
         // A bound the width cannot represent would produce an empty result that reads
         // as a clean sweep, so it is rejected instead.
         BigInteger widthCeiling = BigInteger.ONE.shiftLeft(8 * widthBytes);
-        if (end.getOffsetAsBigInteger().compareTo(widthCeiling) >= 0) {
+        if (wordOffset(end).compareTo(widthCeiling) >= 0) {
             return Response.err("destination end " + end.toString(true)
                 + " is not representable in " + widthBytes + " byte(s); the largest "
                 + "encodable offset is 0x" + widthCeiling.subtract(BigInteger.ONE)
@@ -201,8 +201,8 @@ public final class AddressEncodingSearchService {
         List<MemorySearchCore.ScanRange> ranges =
             resumeAt == null ? allRanges : resumeFrom(allRanges, resumeAt);
 
-        BigInteger low = query.destinationStart().getOffsetAsBigInteger();
-        BigInteger high = query.destinationEnd().getOffsetAsBigInteger();
+        BigInteger low = wordOffset(query.destinationStart());
+        BigInteger high = wordOffset(query.destinationEnd());
         int width = query.widthBytes();
         boolean littleEndian = "little".equals(query.byteOrder());
         // The matcher runs immediately before the visitor for an accepted window, so
@@ -317,6 +317,11 @@ public final class AddressEncodingSearchService {
         return new BigInteger(1, bytes);
     }
 
+    private static BigInteger wordOffset(Address address) {
+        return address.getOffsetAsBigInteger().divide(
+            BigInteger.valueOf(address.getAddressSpace().getAddressableUnitSize()));
+    }
+
     /**
      * One row: where the window sits, what it decodes to, and the recorded references
      * that agree with it.
@@ -326,7 +331,7 @@ public final class AddressEncodingSearchService {
         Listing listing = program.getListing();
         Address encodingAddress = hit.encodingAddress();
         AddressSpace destinationSpace = query.destinationStart().getAddressSpace();
-        Address decodedTarget = destinationSpace.getAddress(hit.value().longValue());
+        Address decodedTarget = destinationSpace.getAddress(hit.value().longValue(), true);
 
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("encoding_address", encodingAddress.toString(true));

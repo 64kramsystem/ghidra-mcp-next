@@ -101,7 +101,7 @@ public final class EquateService {
             if (named == null) named = table.createEquate(name, value);
             named.addReference(address, operandIndex);
         }
-        return JsonHelper.mapOf("address", ServiceUtils.addressToJson(address, program).get("address"),
+        return JsonHelper.mapOf("address", address.toString(),
             "operand_index", operandIndex, "name", name, "value", value, "changed", changed);
     }
 

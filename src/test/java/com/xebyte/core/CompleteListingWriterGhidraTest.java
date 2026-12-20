@@ -550,6 +550,16 @@ public class CompleteListingWriterGhidraTest {
     }
 
     @Test
+    public void unsignedCharArrayRetainsBytesAfterZero() throws Exception {
+        builder.setBytes("0x1080", "41 00 fe 42");
+        builder.applyDataType("0x1080", new ghidra.program.model.data.ArrayDataType(
+            ghidra.program.model.data.UnsignedCharDataType.dataType, 4, 1), 1);
+
+        String listing = Files.readString(exportTo("unsigned-char-array.asm", 129));
+        assertTrue(listing, listing.contains("uchar[4]  {41h, 0h, FEh, 42h}"));
+    }
+
+    @Test
     public void wordDispatchTablePreservesAllValuesAndResolvedTargets() throws Exception {
         builder.setBytes("0x1080",
             "3f 0e 94 0e b0 0e 02 0f 8b 0f b5 0f bf 0f c9 0f 01 10 08 10 7e 10 "

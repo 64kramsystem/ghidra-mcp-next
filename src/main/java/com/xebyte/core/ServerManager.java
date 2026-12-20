@@ -14,10 +14,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -231,16 +229,14 @@ public final class ServerManager {
             "project_path",
             project == null ? null : project.getProjectLocator().toString());
 
-        Set<String> names = new LinkedHashSet<>();
+        List<Map<String, Object>> programs = new ArrayList<>();
         MultiToolProgramProvider provider = programProvider;
         if (provider != null) {
             for (Program program : provider.getAllOpenPrograms()) {
-                names.add(program.getName());
+                var file = program.getDomainFile();
+                programs.add(Map.of("name", program.getName(), "open", true,
+                    "path", file == null ? program.getName() : file.getPathname()));
             }
-        }
-        List<Map<String, Object>> programs = new ArrayList<>();
-        for (String name : names) {
-            programs.add(Map.of("name", name, "open", true));
         }
         info.put("programs", programs);
         return info;

@@ -172,10 +172,9 @@ public final class ListingService {
         DataIterator data = resolved.program().getListing().getDefinedData(true);
         while (data.hasNext()) {
             Data item = data.next();
-            if (!ServiceUtils.isStringData(item) || item.getValue() == null) {
+            if (!(item.getValue() instanceof String value)) {
                 continue;
             }
-            String value = item.getValue().toString();
             if (value.length() < minLength
                     || (!needle.isEmpty()
                         && !value.toLowerCase(Locale.ROOT).contains(needle))) {

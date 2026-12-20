@@ -607,14 +607,12 @@ final class DataRegionCore {
         BigInteger offset = options.targetBase()
             .add(BigInteger.valueOf(decoded));
         try {
-            BigInteger min =
-                space.getMinAddress().getOffsetAsBigInteger();
-            BigInteger max =
-                space.getMaxAddress().getOffsetAsBigInteger();
-            if (offset.compareTo(min) < 0 || offset.compareTo(max) > 0) {
+            BigInteger unit = BigInteger.valueOf(space.getAddressableUnitSize());
+            if (offset.compareTo(space.getMinAddress().getOffsetAsBigInteger().divide(unit)) < 0
+                    || offset.compareTo(space.getMaxAddress().getOffsetAsBigInteger().divide(unit)) > 0) {
                 throw new ArithmeticException("target outside address space");
             }
-            target = space.getAddress(offset.longValue());
+            target = space.getAddress(offset.longValue(), true);
             Memory memory = program.getMemory();
             if (!memory.contains(target)) {
                 invalid = "unmapped_target";

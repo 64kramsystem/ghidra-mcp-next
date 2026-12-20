@@ -19,7 +19,12 @@ import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressRange;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSetView;
+import ghidra.program.model.data.Array;
+import ghidra.program.model.data.ByteDataType;
 import ghidra.program.model.data.DataType;
+import ghidra.program.model.data.SignedByteDataType;
+import ghidra.program.model.data.TypeDef;
+import ghidra.program.model.data.UnsignedCharDataType;
 import ghidra.program.model.listing.CodeUnit;
 import ghidra.program.model.listing.CodeUnitFormat;
 import ghidra.program.model.listing.CodeUnitFormatOptions;
@@ -550,6 +555,18 @@ final class CompleteListingWriter {
         }
     }
 
+    private static boolean isByteArray(Data data) {
+        if (!(data.getBaseDataType() instanceof Array array)) {
+            return false;
+        }
+        DataType element = array.getDataType();
+        if (element instanceof TypeDef alias) {
+            element = alias.getBaseDataType();
+        }
+        return element.getLength() == 1 && (element instanceof ByteDataType
+            || element instanceof SignedByteDataType || element instanceof UnsignedCharDataType);
+    }
+
     private static boolean isScalarArray(Data data) {
         if (!data.isArray() || data.getNumComponents() == 0) {
             return false;
@@ -578,10 +595,16 @@ final class CompleteListingWriter {
         if (data.hasProperty(OPAQUE_DATA_PROPERTY)) {
             return "opaque (" + data.getLength() + " bytes)";
         }
-        if (!data.hasStringValue() && isScalarArray(data)) {
+        boolean byteArray = isByteArray(data);
+        if (isScalarArray(data) && (byteArray || !data.hasStringValue())) {
             List<String> values = new ArrayList<>(data.getNumComponents());
             for (int index = 0; index < data.getNumComponents(); index++) {
-                values.add(valueText(component(data, index)));
+                Data element = component(data, index);
+                if (byteArray && element.getValue() instanceof Character character) {
+                    values.add(Integer.toHexString(character).toUpperCase(java.util.Locale.ROOT) + "h");
+                } else {
+                    values.add(valueText(element));
+                }
             }
             return "{" + String.join(", ", values) + "}";
         }

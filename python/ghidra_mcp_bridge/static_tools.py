@@ -84,12 +84,16 @@ async def refresh_connection(ctx: Context | None = None) -> CallToolResult:
         project = state.connection.project
     if socket_path is None:
         return dispatch.error_result(json.dumps({"error": "No active Ghidra connection."}))
+    instances = discovery.discover_instances()
+    active = next((item for item in instances if item["socket"] == socket_path), None)
+    if active is not None:
+        project = active.get("project")
     try:
         result = connection.connect(socket_path, project)
     except Exception as first_error:
         try:
-            selected = selection.select(discovery.discover_instances(), project)
-            result = connection.connect(selected["socket"], project)
+            selected = selection.select(instances, project)
+            result = connection.connect(selected["socket"], selected.get("project"))
         except Exception:
             return dispatch.error_result(_error(first_error))
     notification_error = await connection.notify(ctx)

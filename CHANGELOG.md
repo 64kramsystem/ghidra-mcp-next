@@ -7,6 +7,17 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+- `export_full_listing` renders complete byte and unsigned-char arrays, including zero bytes and bytes after them.
+- Structure creation and field insertion reject conflicting field specifications. Type-only edits retain field names and comments. Resizing protects the entire span of each defined field and rejects explicit size changes on packed structures.
+- Prototype edits preserve the function name and roll back if applying the calling convention fails. Variable renames resolve explicit function names by name, and disassembly follows the function body ranges.
+- Array and pointer creation and renaming reject custom names. Unknown `P`-prefixed type names no longer resolve to a pointer. Use a typedef to name either type. Fixed-width integer aliases resolve to the requested width, and `size_t` follows the target pointer width.
+- Label deletion treats any supplied name as an exact selector. Fully failed label batches report an MCP error with per-item diagnostics.
+- Listing byte requests identify the program by path and provide `bytes_next_start` when a unit exceeds the read limit. Memory inspection and equate results retain overlay address identity.
+- Annotation snapshots round-trip untyped pointers and target-sized built-in types. Program snapshots expose external entry-point status on symbols.
+- Connection refresh updates the active project. Instance discovery includes paths for open programs with shared names. Debugger memory displays DWORDs in target byte order. Memory history rejects matches with bytes that were never recorded at the start of the match.
+- Byte patches, data-region pointer references, and address-encoding searches use addressable word offsets on word-addressed targets. Program information reports byte capacity without scaling it twice.
+- String listing filters by the defined value. Coverage counts duplicate generic prefixes once. Enum creation rejects integers exceeding a 64-bit value.
+
 ## 0.124.0
 
 - `export_data_objects` and `export_program_snapshot` accept `overwrite=true` to replace existing destinations. Export tools describe existing-destination behavior and use a consistent refusal message.

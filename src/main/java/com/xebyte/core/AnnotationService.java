@@ -12,7 +12,7 @@ import java.util.*;
 
 /** Portable annotations for the same mapped program bytes. */
 public final class AnnotationService {
-    private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Gson JSON = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
     private final ProgramProvider provider;
     private final ThreadingStrategy threading;
     private final SecurityConfig security;
@@ -319,7 +319,7 @@ public final class AnnotationService {
             if (result == null) result = BuiltInDataTypeManager.getDataTypeManager().getDataType(path);
             if (result == null && path.indexOf('/', 1) < 0) result = ServiceUtils.resolveWellKnownType(path.substring(1));
             if (result == null || !path.equals(result.getPathName())) throw new IllegalArgumentException("datatype not found: " + path);
-            return result;
+            return result.clone(program.getDataTypeManager());
         }
         if (kind.equals("array")) {
             DataType base = resolveType(program, object.getAsJsonObject("element")); int count = object.get("count").getAsInt();

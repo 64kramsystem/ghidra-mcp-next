@@ -152,7 +152,7 @@ public final class CoverageService {
         List<String> prefixes = new ArrayList<>();
         for (String candidate : (genericPrefixes == null ? "" : genericPrefixes).split(",")) {
             String trimmed = candidate.trim();
-            if (!trimmed.isEmpty()) prefixes.add(trimmed);
+            if (!trimmed.isEmpty() && !prefixes.contains(trimmed)) prefixes.add(trimmed);
         }
         if (prefixes.isEmpty()) {
             return Response.err("generic_prefixes must name at least one prefix");

@@ -297,7 +297,7 @@ public class SymbolLabelService {
         }
 
         Map<String, Object> result = JsonHelper.mapOf(
-                "success", true,
+                "success", successCount.get() > 0 || errorCount.get() == 0,
                 "labels_created", successCount.get(),
                 "labels_skipped", skipCount.get(),
                 "labels_failed", errorCount.get()
@@ -371,7 +371,7 @@ public class SymbolLabelService {
                         if (symbol.getSymbolType() != SymbolType.LABEL) {
                             continue;
                         }
-                        if (labelName != null && !labelName.isEmpty()) {
+                        if (labelName != null) {
                             if (!symbol.getName().equals(labelName)) {
                                 continue;
                             }
@@ -468,7 +468,7 @@ public class SymbolLabelService {
                                 if (symbol.getSymbolType() != SymbolType.LABEL) {
                                     continue;
                                 }
-                                if (labelNameEntry != null && !labelNameEntry.isEmpty()) {
+                                if (labelNameEntry != null) {
                                     if (!symbol.getName().equals(labelNameEntry)) {
                                         continue;
                                     }
@@ -498,7 +498,7 @@ public class SymbolLabelService {
         }
 
         Map<String, Object> result = JsonHelper.mapOf(
-                "success", true,
+                "success", deletedCount.get() > 0 || errorCount.get() == 0,
                 "labels_deleted", deletedCount.get(),
                 "labels_skipped", skippedCount.get(),
                 "errors_count", errorCount.get()
@@ -537,7 +537,7 @@ public class SymbolLabelService {
                 ExternalLocationIterator iter = extMgr.getExternalLocations(libName);
                 while (iter.hasNext()) {
                     ExternalLocation extLoc = iter.next();
-                    if (extLoc.getAddress().equals(addr)) {
+                    if (addr.equals(extLoc.getAddress())) {
                         final String finalLibName = libName;
                         final ExternalLocation finalExtLoc = extLoc;
                         final String oldName = extLoc.getLabel();

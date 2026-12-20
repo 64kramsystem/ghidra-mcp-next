@@ -336,10 +336,7 @@ public class ProgramScriptService {
                 size = Long.MAX_VALUE; // Full 64-bit space; clamp to avoid emitting 0
             }
             int unitSize = space.getAddressableUnitSize();
-            // size_bytes: guard against overflow when size is clamped or unitSize > 1
-            long sizeBytes = (size == Long.MAX_VALUE || unitSize <= 0)
-                    ? Long.MAX_VALUE
-                    : size * unitSize;
+            long sizeBytes = size;
             spaces.add(JsonHelper.mapOf(
                 "name",                  space.getName(),
                 "start",                 space.getMinAddress().toString(false),

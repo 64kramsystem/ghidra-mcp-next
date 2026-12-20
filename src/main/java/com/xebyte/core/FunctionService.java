@@ -179,15 +179,9 @@ public class FunctionService {
 
             StringBuilder sb = new StringBuilder();
             Listing listing = program.getListing();
-            Address start = func.getEntryPoint();
-            Address end = func.getBody().getMaxAddress();
-
-            InstructionIterator instructions = listing.getInstructions(start, true);
+            InstructionIterator instructions = listing.getInstructions(func.getBody(), true);
             while (instructions.hasNext()) {
                 Instruction instr = instructions.next();
-                if (instr.getAddress().compareTo(end) > 0) {
-                    break; // Stop if we've gone past the end of the function
-                }
                 String comment = listing.getComment(CommentType.EOL, instr.getAddress());
                 comment = (comment != null) ? "; " + comment : "";
 
@@ -273,8 +267,11 @@ public class FunctionService {
         DecompInterface decomp = null;
         try {
             decomp = ServiceUtils.createConfiguredDecompiler(program);
-            String functionRef = (functionAddress != null && !functionAddress.isEmpty()) ? functionAddress : functionName;
-            Function func = ServiceUtils.resolveFunction(program, functionRef);
+            boolean byAddress = functionAddress != null && !functionAddress.isEmpty();
+            String functionRef = byAddress ? functionAddress : functionName;
+            Function func = byAddress
+                    ? ServiceUtils.getFunctionForAddress(program, ServiceUtils.parseAddress(program, functionRef))
+                    : ServiceUtils.resolveFunctionByName(program, functionRef);
             if (func == null) {
                 return Response.err("Function not found: " + functionRef);
             }
@@ -658,13 +655,15 @@ public class FunctionService {
             // Create and apply the command
             ghidra.app.cmd.function.ApplyFunctionSignatureCmd cmd =
                 new ghidra.app.cmd.function.ApplyFunctionSignatureCmd(
-                    addr, sig, SourceType.USER_DEFINED);
+                    addr, sig, SourceType.USER_DEFINED, false, false, null,
+                    ghidra.app.cmd.function.FunctionRenameOption.NO_CHANGE);
 
             // Apply the command to the program
             boolean cmdResult = cmd.applyTo(program, new ConsoleTaskMonitor());
 
             if (cmdResult) {
-                signatureApplied = true;
+                signatureApplied = callingConvention == null || callingConvention.isEmpty()
+                        || applyCallingConvention(program, addr, callingConvention, errorMessage);
                 Msg.info(this, "Successfully applied function signature");
             } else {
                 String msg = "Command failed: " + cmd.getStatusMsg();
@@ -679,29 +678,7 @@ public class FunctionService {
             program.endTransaction(txProto, signatureApplied);
         }
 
-        // Apply calling convention in a SEPARATE transaction after signature is committed
-        // This ensures the calling convention isn't overridden by ApplyFunctionSignatureCmd
-        if (signatureApplied && callingConvention != null && !callingConvention.isEmpty()) {
-            int txConv = program.startTransaction("Set calling convention");
-            boolean conventionApplied = false;
-            try {
-                conventionApplied = applyCallingConvention(program, addr, callingConvention, errorMessage);
-                if (conventionApplied) {
-                    success.set(true);
-                } else {
-                    success.set(false);  // Fail if calling convention couldn't be applied
-                }
-            } catch (Exception e) {
-                String msg = "Error in calling convention transaction: " + e.getMessage();
-                errorMessage.append(msg);
-                Msg.error(this, msg, e);
-                success.set(false);
-            } finally {
-                program.endTransaction(txConv, conventionApplied);
-            }
-        } else if (signatureApplied) {
-            success.set(true);
-        }
+        success.set(signatureApplied);
     }
 
     /**

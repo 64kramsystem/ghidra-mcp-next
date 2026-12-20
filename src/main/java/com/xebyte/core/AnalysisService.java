@@ -18,7 +18,7 @@ import java.util.Map;
 /** Basic analysis, memory inspection, and code searches. */
 public final class AnalysisService {
 
-    private static final int MAX_READ_BYTES = 1_048_576;
+    static final int MAX_READ_BYTES = 1_048_576;
     private static final int MAX_PATTERN_BYTES = 4_096;
 
     private final ProgramProvider programs;
@@ -62,7 +62,7 @@ public final class AnalysisService {
             }
             return Response.ok(JsonHelper.mapOf(
                 "address",
-                    ServiceUtils.addressToJson(address, program).get("address"),
+                    address.toString(),
                 "bytes_read", count,
                 "hex_dump", hex.toString()));
         } catch (Exception error) {
@@ -109,8 +109,11 @@ public final class AnalysisService {
         }
         if (startText != null && !startText.isBlank()) {
             start = ServiceUtils.parseAddress(program, startText);
+            if (start == null) {
+                return Response.err(ServiceUtils.getLastParseError());
+            }
             end = ServiceUtils.parseAddress(program, endText);
-            if (start == null || end == null) {
+            if (end == null) {
                 return Response.err(ServiceUtils.getLastParseError());
             }
             if (!start.getAddressSpace().equals(end.getAddressSpace())
