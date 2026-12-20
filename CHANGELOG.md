@@ -7,6 +7,8 @@ Complete version history for the GhidraMCP-next project.
 
 ## Unreleased
 
+## 0.125.0
+
 - `export_full_listing` renders complete byte and unsigned-char arrays, including zero bytes and bytes after them.
 - Structure creation and field insertion reject conflicting field specifications. Type-only edits retain field names and comments. Resizing protects the entire span of each defined field and rejects explicit size changes on packed structures.
 - Prototype edits preserve the function name and roll back if applying the calling convention fails. Variable renames resolve explicit function names by name, and disassembly follows the function body ranges.
